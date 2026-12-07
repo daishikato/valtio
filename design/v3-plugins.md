@@ -118,7 +118,7 @@ A middleware is attached to a proxy when the proxy is created, and Valtio keeps 
 
 ### The shape of a middleware
 
-A middleware wraps everything that Valtio does for a proxy. These shapes do, and differ in what a middleware gets. The blocks are what Valtio uses for one proxy today, named and passed rather than replaced: its handler, `canProxy`, `objectIs`, the step that creates the Proxy, the step that makes a child's proxy, and its snapshot step. Their list is a later question. The handler is Valtio's built handler, so that a middleware doesn't see the internal callbacks that `createHandler` takes ([what goes wrong](#what-goes-wrong) #1).
+A middleware wraps everything that Valtio does for a proxy. These shapes do, and differ in what a middleware gets. The blocks are what Valtio uses for one proxy today, named and passed rather than replaced: its handler, `canProxy`, `objectIs`, the step that creates the Proxy, the step that makes a child's proxy, and its snapshot step. Their list is a later question. The handler is Valtio's built handler, so that a middleware doesn't see the internal callbacks that `createHandler` takes ([what goes wrong](#what-goes-wrong) #1). Valtio's own blocks call each other through the final blocks, the ones that reach Valtio after every middleware, as Jotai's building blocks read each other from the blocks they are given. So a middleware that replaces only `canProxy` changes what the handler's `set` proxies. Today `set` closes over the `canProxy` it was built with.
 
 **A. Blocks in, blocks out.**
 
@@ -133,7 +133,7 @@ const logger = (blocks) => ({
 ```
 
 - One shape for everything, as Jotai's building blocks are one object. The array composes as functions.
-- The catch: a middleware sees neither the object being proxied nor the proxy that is created, unless they are blocks too. A middleware that records each proxy, as valtio-kit's debug mode and valtio-plugin's `onAttach` do, can't.
+- The catch: a middleware sees the object and its proxy only by wrapping the step that creates the Proxy, which runs before the proxy is registered and initialized. It can record the pair there, as valtio-kit's debug mode needs in place of `proxyCache`, but it can't subscribe to the new proxy or read its initial state.
 
 **B. A wrapper around creation (recommended).**
 
@@ -147,10 +147,10 @@ const logger = (next) => (baseObject, blocks) => {
 }
 ```
 
-- As Zustand's middleware wraps a store creator, it wraps the creation of one proxy. It gets the object and the blocks, passes them on, possibly changed, and gets the proxy that is created, so it can record it.
-- A and C can be written as B, such as in valtio-plugin, and B can't be written as A or C. It is the most primitive of the three.
-- The array composes as Redux's middlewares do: the first one gets the call first and calls the next one.
-- The catch: one more level of functions, and a middleware that doesn't call `next` returns no proxy, which Valtio has to check.
+- As Zustand's middleware wraps a store creator, it wraps the creation of one proxy. It gets the object and the blocks, passes them on, possibly changed, and gets back the proxy once it is registered and initialized.
+- A and C can be written as B, such as in valtio-plugin. B can't be written as A or C: only B runs code after creation returns, so only B can subscribe to each new proxy or read its initial state. It is the most primitive of the three.
+- The array would compose as Redux's middlewares do: the first one gets the call and calls the next one. Whether the first entry runs first is still open.
+- The catch: one more level of functions. A middleware returns the proxy that `next` returns. One that doesn't returns no proxy, and `snapshot` and `subscribe` throw on what it returns instead, so Valtio doesn't check, and the documentation states the rule.
 
 **C. An object of wrappers, one for each block.**
 
@@ -164,7 +164,7 @@ const logger = {
 ```
 
 - A small middleware names only what it changes.
-- The catch: it reads like v2's `unstable_replaceInternalFunction`, one function at a time, though for one proxy and composed rather than replaced. A middleware that needs two blocks to agree keeps its state in a closure, and it doesn't see the object or the proxy either.
+- The catch: it reads like v2's `unstable_replaceInternalFunction`, one function at a time, though for one proxy and composed rather than replaced. A middleware that needs two blocks to agree keeps its state in a closure. Like A, it sees the object and its proxy only in the step that creates the Proxy.
 
 Not shapes for this, since they don't wrap everything: trap factories, as in [idea 6](#idea-6-in-detail-the-first-draft), which don't reach snapshots, and hooks for operations that Valtio names, such as valtio-plugin's `beforeChange` and `afterChange`, which valtio-plugin can build on any of A, B or C.
 
