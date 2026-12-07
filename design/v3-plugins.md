@@ -1,6 +1,6 @@
 # Valtio v3 Plugins — Design Proposal
 
-**Status: designing the blocks.** Decided: enhancers are given to each proxy as an array, `proxy(obj, { unstable_enhancers: [a, b] })`, and `proxyMap` and `proxySet` take the same option. There is no global enhancer for now; it can be added later. An enhancer wraps everything, like Zustand's middleware or Jotai's building blocks, and stays with its proxy, so `snapshot` and `useSnapshot` take none. Every name of the plugin system keeps the `unstable_` prefix ([requirements](#the-maintainers-requirements)). An enhancer is [shape A](#the-shape-of-an-enhancer), `(blocks) => blocks`: it returns the full blocks, which are an object, and the creation of a proxy is one of them. Its keys are full names, read directly. The option is named `unstable_enhancers`. [Question 1](#questions-for-you) is [the order of the array](#the-order-of-the-array). Nothing is implemented, and no implementation PR is open. This document replaces `unstable_replaceInternalFunction`, as [discussion #1177](https://github.com/pmndrs/valtio/discussions/1177) asks, and reconsiders `unstable_getInternalStates`. It follows the [O(1) subscription design](https://github.com/daishikato/valtio/blob/v3-o1-subscription-wip/design/v3-o1-subscription.md), which kept both functions as they were and left this work to a follow-up (its question 7).
+**Status: designing the blocks.** Decided: enhancers are given to each proxy as an array, `proxy(obj, { unstable_enhancers: [a, b] })`, and `proxyMap` and `proxySet` take the same option. There is no global enhancer for now; it can be added later. An enhancer wraps everything, like Zustand's middleware or Jotai's building blocks, and stays with its proxy, so `snapshot` and `useSnapshot` take none. Every name of the plugin system keeps the `unstable_` prefix ([requirements](#the-maintainers-requirements)). An enhancer is [shape A](#the-shape-of-an-enhancer), `(blocks) => blocks`: it returns the full blocks, which are an object, and the creation of a proxy is one of them. Its keys are full names, read directly. The option is named `unstable_enhancers`, and its first entry runs first: `[a, b]` is applied as `a(b(blocks))`. [Question 1](#questions-for-you) is [the list of blocks](#the-list-of-blocks). Nothing is implemented, and no implementation PR is open. This document replaces `unstable_replaceInternalFunction`, as [discussion #1177](https://github.com/pmndrs/valtio/discussions/1177) asks, and reconsiders `unstable_getInternalStates`. It follows the [O(1) subscription design](https://github.com/daishikato/valtio/blob/v3-o1-subscription-wip/design/v3-o1-subscription.md), which kept both functions as they were and left this work to a follow-up (its question 7).
 
 **How to read it.** Start with the [design policy](#design-policy), the [requirements](#the-maintainers-requirements), [Design choices](#design-choices) and [Attaching an enhancer](#attaching-an-enhancer). The table in [Ideas](#ideas) compares all thirteen ideas. [Today](#today) shows who uses the two functions and what goes wrong with them. Each idea has its own section after the table. Idea 6's detail and the appendix hold the evidence that the ideas rely on.
 
@@ -44,10 +44,11 @@ Simple and predictable. The implementation follows clear contracts, and the docs
 - **Block keys are open.** To keep its production code small, Jotai v3 uses one-letter keys, such as `KEY_CREATE_PROXY = 'c'` rather than a `createProxy` key. Whether Valtio v3 follows it isn't certain. Decided in the next item.
 - **Full names, read directly.** Valtio's blocks won't be too many, so the keys are full names that aren't too long, read directly. The maintainer expected full names through constants and full names read directly to be identical after minification; [they aren't](#block-keys), and the conclusion is the same.
 - **`unstable_enhancers`.** The option is named `unstable_enhancers`.
+- **`[a, b]` is applied as `a(b(blocks))`**, as the standard is, especially Redux's middlewares: `reduceRight` style.
 
 ## Questions for you
 
-1. **The order of the array: does the first entry run first?** [Recommended](#the-order-of-the-array): yes. `[a, b]` is applied as `a(b(blocks))`, so a call to a block enters `a`'s wrapper first, as in Redux's `applyMiddleware(a, b)`, Koa's `use(a)` then `use(b)`, and valtio-plugin's `proxy.use(a).use(b)`. The questions after this one are the list of blocks, whether `unstable_deepProxy` takes the option, and whether `unstable_getInternalStates` goes.
+1. **The list of blocks.** [Proposed](#the-list-of-blocks): seven blocks, `createProxy`, `newProxy`, `handler`, `canProxy`, `objectIs`, `proxyChild` and `createSnapshot`. Since the blocks are composed once for each `proxy()` call, the proxies of that call share one `handler`, which finds each proxy's state from its target. The questions after this one are whether `unstable_deepProxy` takes the option, and whether `unstable_getInternalStates` goes.
 
 ### Decided
 
@@ -59,7 +60,7 @@ Simple and predictable. The implementation follows clear contracts, and the docs
 - An enhancer returns the full blocks, not a part for Valtio to merge, because some blocks can be `undefined`. Jotai 3.1.0 has one: its blocks are built with `[KEY_enhanceBuildingBlocks]: undefined`, and a merge that skips `undefined` would drop it.
 - The blocks are an object, not an array, since what they are isn't defined yet and more may be added. Jotai v2 used an array, and Jotai v3 changed to an object.
 - The blocks' [keys](#block-keys) are full names that aren't too long, read directly, such as `blocks.createProxy`, since Valtio's blocks won't be many. No key is a constant to export.
-- Enhancers are passed as an array, such as `{ unstable_enhancers: [logger, validate] }`. The [order](#the-order-of-the-array) in which they wrap each other is open.
+- Enhancers are passed as an array, such as `{ unstable_enhancers: [logger, validate] }`. The [first entry runs first](#the-order-of-the-array): `[a, b]` is applied as `a(b(blocks))`, with `reduceRight`, as Redux's `compose` does for `applyMiddleware`.
 - An enhancer is [attached to proxies](#attaching-an-enhancer) and stays with each one. `snapshot`, `useSnapshot`, `useProxy` and the utils take no enhancer: they find it from the proxy, so neither a builder for hooks in `valtio/react` nor an option on `useSnapshot` is needed. The maintainer first preferred a builder to idea 1 because of these functions, and then withdrew that reason.
 - Every name that the plugin system adds keeps the `unstable_` prefix, always, as Jotai's building blocks keep `INTERNAL_`. An enhancer given to `proxy` itself needs such a name, as in `proxy(obj, { unstable_enhancers })`, since `proxy` is stable.
 - No change to v2.
@@ -108,13 +109,13 @@ All four need a new release for v3 anyway. valtio-reactive and valtio-observe im
 
 Per proxy or global is one of several choices. Each idea answers them in its own way:
 
-| Choice                               | Options                                                                                                                                                                                                                                             | Decided                                                                             |
-| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| Scope: which proxies get an enhancer | each proxy, and the plain objects assigned in it (1, 2); each type (5); every proxy created while a function runs, inherited the same way; every proxy created while it is registered, inherited the same way (6); a proxy that already exists (12) | each proxy; global can be added later                                               |
-| Unit: what an enhancer wraps         | the Proxy handler, `(handler) => handler`; Valtio's building blocks for that proxy, such as its handler, `canProxy` and its snapshot step, `(blocks) => blocks`; operations that Valtio names, such as `set` and `delete`, with Valtio's meaning    | everything, as `(blocks) => blocks` (shape A), returning the full blocks, an object |
-| Power: what an enhancer can do       | change or skip an operation; only observe (7, 8, 13)                                                                                                                                                                                                | change, as in 1                                                                     |
-| Composition                          | functions, composed by the code that creates the state; a list that Valtio orders                                                                                                                                                                   | an array, given by the code that creates the state; its order is open               |
-| Split                                | how much is in Valtio, and how much in valtio-plugin                                                                                                                                                                                                | primitives in Valtio ([requirements](#the-maintainers-requirements))                |
+| Choice                               | Options                                                                                                                                                                                                                                             | Decided                                                                                                    |
+| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| Scope: which proxies get an enhancer | each proxy, and the plain objects assigned in it (1, 2); each type (5); every proxy created while a function runs, inherited the same way; every proxy created while it is registered, inherited the same way (6); a proxy that already exists (12) | each proxy; global can be added later                                                                      |
+| Unit: what an enhancer wraps         | the Proxy handler, `(handler) => handler`; Valtio's building blocks for that proxy, such as its handler, `canProxy` and its snapshot step, `(blocks) => blocks`; operations that Valtio names, such as `set` and `delete`, with Valtio's meaning    | everything, as `(blocks) => blocks` (shape A), returning the full blocks, an object                        |
+| Power: what an enhancer can do       | change or skip an operation; only observe (7, 8, 13)                                                                                                                                                                                                | change, as in 1                                                                                            |
+| Composition                          | functions, composed by the code that creates the state; a list that Valtio orders                                                                                                                                                                   | an array, given by the code that creates the state; the first entry runs first, applied with `reduceRight` |
+| Split                                | how much is in Valtio, and how much in valtio-plugin                                                                                                                                                                                                | primitives in Valtio ([requirements](#the-maintainers-requirements))                                       |
 
 - Scope during a call is a third way between per proxy and global: `unstable_withMiddleware(mw, () => unstable_deepProxy(obj))`. Each proxy created inside, by any function, gets the enhancer, and objects assigned later inherit it from their parent. `proxyMap`, `proxySet` and `unstable_deepProxy` need no option. It is global only while the function runs, so importing a library changes nothing. The catch: it covers only the proxies created synchronously inside, not one created after an `await`.
 - What an enhancer wraps is decided: everything. A handler alone would already stand in for `canProxy`, since it sees the initial writes, but `snapshot()` never calls the handler, so a snapshot step needs a block of its own. `(blocks) => blocks`, [shape A](#the-shape-of-an-enhancer), is the chosen shape, over named building blocks, as in Jotai. Shape B, not chosen, is the one that wraps a creator, as in Zustand.
@@ -176,7 +177,7 @@ const logger = (next) => (baseObject, blocks) => {
 
 - As Zustand's middleware wraps a store creator, it wraps the creation of one proxy. It gets the object and the blocks, passes them on, possibly changed, and gets back the proxy once it is registered and initialized.
 - Before and after creation, it is A with only the creation wrapped: the same enhancer in A wraps `createProxy`. B can also pass other blocks into one creation. The difference is what comes first. In B, creation is the entry and the blocks are passed along. In A, every step, creation included, is a block. Without a block for creation in A, only B runs code after creation returns.
-- The array would compose as Redux's middlewares do: the first one gets the call and calls the next one. Whether the first entry runs first is still open.
+- The array would compose as Redux's middlewares do: the first one gets the call and calls the next one. In A, the first entry runs first, as [decided](#the-order-of-the-array).
 - The catch: one more level of functions. An enhancer returns the proxy that `next` returns. One that doesn't returns no proxy, and `snapshot` and `subscribe` throw on what it returns instead, so Valtio doesn't check, and the documentation states the rule.
 
 **C. An object of wrappers, one for each block (not chosen).**
@@ -251,10 +252,46 @@ Avoided: `hooks`, which are React's; `decorators`, which are JavaScript's; `inte
 
 ### The order of the array
 
-Valtio composes the enhancers when `proxy()` is called with the option. Each one wraps the blocks that it gets, so the one applied last is the outermost, and its wrappers run first when a block is called.
+Decided: the first entry runs first. Valtio composes the enhancers when `proxy()` is called with the option. Each one wraps the blocks that it gets, so the one applied last is the outermost, and its wrappers run first when a block is called. Valtio applies the array with `reduceRight`, as Redux's `compose` does for `applyMiddleware`, where `compose(a, b)(x)` is `a(b(x))`:
 
-- **The first entry runs first (recommended).** Valtio applies the array from the end: `[a, b]` is `a(b(blocks))`, so a call to a block enters `a`'s wrapper first, and `a`'s `createProxy` sees the object first and the proxy last. This is the order of Redux's `applyMiddleware(a, b)`, of Koa's and Express's `use(a)` then `use(b)`, and of valtio-plugin's `proxy.use(a).use(b)`, which runs `a`'s hooks first, so a migration from valtio-plugin keeps its order. `[a, b]` reads as `a(b(...))` written out.
-- **The last entry runs first.** Valtio applies the array from the start, as a plain `reduce`: `[a, b]` is `b(a(blocks))`, and each later entry overrides the earlier ones, as later spreads do. The catch: `[a, b]` runs `b` first, the reverse of Redux and of valtio-plugin's `use(a).use(b)`.
+```js
+const blocks = unstable_enhancers.reduceRight(
+  (blocks, enhance) => enhance(blocks),
+  defaultBlocks,
+)
+```
+
+- **The first entry runs first (chosen).** Valtio applies the array from the end: `[a, b]` is `a(b(blocks))`, so a call to a block enters `a`'s wrapper first, and `a`'s `createProxy` sees the object first and the proxy last. This is the order of Redux's `applyMiddleware(a, b)`, of Koa's and Express's `use(a)` then `use(b)`, and of valtio-plugin's `proxy.use(a).use(b)`, which runs `a`'s hooks first, so a migration from valtio-plugin keeps its order. `[a, b]` reads as `a(b(...))` written out.
+- **The last entry runs first (not chosen).** Valtio applies the array from the start, as a plain `reduce`: `[a, b]` is `b(a(blocks))`, and each later entry overrides the earlier ones, as later spreads do. The catch: `[a, b]` runs `b` first, the reverse of Redux and of valtio-plugin's `use(a).use(b)`.
+
+### The list of blocks
+
+Proposed: seven blocks, the ones that Valtio uses for a proxy today, plus the creation of a proxy as a whole. Each default calls the others through the final blocks.
+
+```ts
+type Blocks = {
+  // what proxy() does for an object that has no proxy yet; returns the proxy, registered and initialized
+  createProxy: (baseObject: object) => object
+  // makes the Proxy: new Proxy(target, handler)
+  newProxy: (target: object, handler: ProxyHandler<object>) => object
+  // Valtio's traps: set and deleteProperty, and get and setPrototypeOf in development
+  handler: ProxyHandler<object>
+  // whether a value written into a proxy gets a proxy of its own
+  canProxy: (value: unknown) => boolean
+  // whether a write changes nothing, so it doesn't notify
+  objectIs: (a: unknown, b: unknown) => boolean
+  // the value to store for a value written into a proxy: its proxy, when canProxy says so
+  proxyChild: (value: unknown) => unknown
+  // the snapshot of a proxy's object at a version
+  createSnapshot: (target: object, version: number) => object
+}
+```
+
+- **What stays in `proxy()`.** It checks its argument, returns the proxy that an object already has, and composes the enhancers. Then it calls `createProxy`. An object that already has a proxy keeps it, and the option given with it is ignored, as for an existing proxy assigned in.
+- **One `handler` for the proxies of a call.** The blocks are composed once for each `proxy()` call, so the root and its children share one `handler`. Its traps find each proxy's state from their `target`, through a map that Valtio keeps, rather than from closures, so an enhancer doesn't see `createHandler`'s callbacks ([what goes wrong](#what-goes-wrong) #1). Each write then looks up its proxy's state once, and each proxy no longer gets its own handler object and five closures. The cost of the lookup is measured in the implementation step. The alternative is to compose the enhancers for each proxy created, with that proxy's own handler. That costs each enhancer's work for each proxy, as in a large `unstable_deepProxy`.
+- **`proxyChild`.** Its default is what `set` does today: a value that isn't a proxy and that `canProxy` accepts gets the proxy it already has, or one from `createProxy`. An enhancer that wraps it can give a child other blocks, as valtio-plugin's `createInstance` would need, or store something else.
+- **`createSnapshot`.** `snapshot()` calls the `createSnapshot` of the proxy's own blocks, and the default calls each nested proxy's own `createSnapshot`, since a nested proxy assigned in keeps its own blocks.
+- **`newProxy` and `createProxy` both stay.** `createProxy` wraps the whole creation. `newProxy` is the one step that makes the Proxy, before the proxy is registered.
 
 ### Which functions take the option
 
