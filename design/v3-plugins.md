@@ -314,7 +314,7 @@ Each use of the two functions today, from [What the two functions do](#what-the-
 What the blocks don't cover, by design:
 
 - **Reach.** A replacement applies to every proxy. A block applies to the proxies made with the option, as [decided](#decided). valtio-reactive and valtio-observe export their own `proxy`.
-- **Internal state from outside.** An enhancer can record the pair of a proxy and its object for the proxies made with it, but not for others. Listener counts, parent links and versions aren't on the blocks at all, so no enhancer makes them readable; only Valtio's tests read them, through the internal module. Every use found has a replacement above, so `unstable_getInternalStates` can go, which is a later question.
+- **Internal state from outside.** An enhancer can record the pair of a proxy and its object for the proxies made with it, but not for others. Listener counts, parent links and each proxy's version aren't on the blocks at all, so no enhancer makes them readable. Only Valtio's own code reads them, through the internal module: the tests read listener counts and parent links, and `applyChanges` reads a proxy's version, whose `isCurrentSnapshot` compares it with the `snapCache` entry. Every use found has a replacement above, so `unstable_getInternalStates` can go, which is a later question.
 - **`createHandler`'s callbacks.** They stay internal, since v3 already changed them once and a plugin that used them broke.
 
 ### Which functions take the option
