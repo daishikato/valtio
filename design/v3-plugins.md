@@ -1,6 +1,6 @@
 # Valtio v3 Plugins — Design Proposal
 
-**Status: designing the shape of a middleware.** Decided: middlewares are given to each proxy as an array, `proxy(obj, { unstable_middleware: [a, b] })`, and `proxyMap` and `proxySet` take the same option. There is no global middleware for now; it can be added later. A middleware wraps everything, like Zustand's middleware or Jotai's building blocks, and stays with its proxy, so `snapshot` and `useSnapshot` take none. Every name of the plugin system keeps the `unstable_` prefix ([requirements](#the-maintainers-requirements)). The shape is A or B, or another; C is out. [Question 1](#questions-for-you) is whether the [shape of a middleware](#the-shape-of-a-middleware) is A with a block for creation, which covers what B does before and after creation. Nothing is implemented, and no implementation PR is open. This document replaces `unstable_replaceInternalFunction`, as [discussion #1177](https://github.com/pmndrs/valtio/discussions/1177) asks, and reconsiders `unstable_getInternalStates`. It follows the [O(1) subscription design](https://github.com/daishikato/valtio/blob/v3-o1-subscription-wip/design/v3-o1-subscription.md), which kept both functions as they were and left this work to a follow-up (its question 7).
+**Status: designing the blocks.** Decided: middlewares are given to each proxy as an array, `proxy(obj, { unstable_middleware: [a, b] })`, and `proxyMap` and `proxySet` take the same option. There is no global middleware for now; it can be added later. A middleware wraps everything, like Zustand's middleware or Jotai's building blocks, and stays with its proxy, so `snapshot` and `useSnapshot` take none. Every name of the plugin system keeps the `unstable_` prefix ([requirements](#the-maintainers-requirements)). A middleware is [shape A](#the-shape-of-a-middleware), `(blocks) => blocks`: it returns the full blocks, which are an object, and the creation of a proxy is one of them. [Question 1](#questions-for-you) is whether the blocks' keys are full names or one-letter keys, as in Jotai v3. Nothing is implemented, and no implementation PR is open. This document replaces `unstable_replaceInternalFunction`, as [discussion #1177](https://github.com/pmndrs/valtio/discussions/1177) asks, and reconsiders `unstable_getInternalStates`. It follows the [O(1) subscription design](https://github.com/daishikato/valtio/blob/v3-o1-subscription-wip/design/v3-o1-subscription.md), which kept both functions as they were and left this work to a follow-up (its question 7).
 
 **How to read it.** Start with the [design policy](#design-policy), the [requirements](#the-maintainers-requirements), [Design choices](#design-choices) and [Attaching a middleware](#attaching-a-middleware). The table in [Ideas](#ideas) compares all thirteen ideas. [Today](#today) shows who uses the two functions and what goes wrong with them. Each idea has its own section after the table. Idea 6's detail and the appendix hold the evidence that the ideas rely on.
 
@@ -38,10 +38,13 @@ Simple and predictable. The implementation follows clear contracts, and the docs
   ```
 
 - **A or B, or another shape.** Even with A, one of the blocks can listen to, or trap, the creation of a new proxy.
+- **A, returning the full blocks.** Shape A is chosen. A middleware returns the full blocks, because some blocks can be `undefined`.
+- **Blocks are an object.** What the blocks are isn't defined yet, and more may be added along the way, so the blocks are an object rather than an array. Jotai v2 used an array, and Jotai v3 changed to an object.
+- **Block keys are open.** To keep its production code small, Jotai v3 uses one-letter keys, such as `KEY_CREATE_PROXY = 'c'` rather than a `createProxy` key. Whether Valtio v3 follows it isn't certain.
 
 ## Questions for you
 
-1. **The shape of a middleware: A, with the creation of a proxy as a block?** As the maintainer pointed out, [A](#the-shape-of-a-middleware) can have a block for the creation of a proxy. A middleware that wraps it sees the proxy once it is registered and initialized, so A covers what B does before and after creation: B's middleware is A's wrapper around that block. What B adds is passing other blocks into one creation, which in A is a block that checks the object it is given. Recommended: A, with that block wrapped, a trap, rather than listened to, since a wrapper can do what a listener does. The alternative is B, where creation is the entry and the blocks are passed along. The questions after this one are the list of blocks, the order of the array, whether `unstable_deepProxy` takes the option, and whether `unstable_getInternalStates` goes.
+1. **Block keys: full names or one-letter keys?** [Measured](#block-keys) on Jotai 3.1.0, full names read directly, such as `blocks.readAtomState`, add 18 bytes gzipped, 0.5%, and about 20% minified before gzip. Valtio would have about a quarter as many blocks. Recommended: full names, such as `blocks.createProxy`, with no constant to import. The alternative is one-letter keys with exported constants, as in Jotai v3. The questions after this one are the option's name, `unstable_middleware` or another, the list of blocks, the order of the array, whether `unstable_deepProxy` takes the option, and whether `unstable_getInternalStates` goes.
 
 ### Decided
 
@@ -49,7 +52,9 @@ Simple and predictable. The implementation follows clear contracts, and the docs
 - Scope: replace `unstable_replaceInternalFunction` with a pluggable architecture ([#1177](https://github.com/pmndrs/valtio/discussions/1177)), and reconsider `unstable_getInternalStates`. The O(1) subscription design's f1 kept both as they were for this follow-up.
 - The [maintainer's requirements](#the-maintainers-requirements) above.
 - Per proxy: middlewares are given to each proxy as `proxy(obj, { unstable_middleware: [a, b] })`, the maintainer's original idea, and `proxyMap` and `proxySet` take the same `ProxyOption`. No global middleware for now. It can be added later, on the same mechanism ([comparison](#per-proxy-or-global)).
-- A middleware wraps everything, like Zustand's middleware or Jotai's building blocks, for full flexibility. Nothing is replaced. [Its shape](#the-shape-of-a-middleware) is A or B, or another shape. C, an object of wrappers, one for each block, is out.
+- A middleware wraps everything, like Zustand's middleware or Jotai's building blocks, for full flexibility. Nothing is replaced. Its shape is [A](#the-shape-of-a-middleware), `(blocks) => blocks`, with the creation of a proxy as a block that a middleware wraps, a trap rather than a listener. B and C are not chosen.
+- A middleware returns the full blocks, not a part for Valtio to merge, because some blocks can be `undefined`.
+- The blocks are an object, not an array, since what they are isn't defined yet and more may be added. Jotai v2 used an array, and Jotai v3 changed to an object. Their keys are [open](#block-keys).
 - Middlewares are passed as an array, such as `{ unstable_middleware: [logger, validate] }`. The order in which they wrap each other is open.
 - A middleware is [attached to proxies](#attaching-a-middleware) and stays with each one. `snapshot`, `useSnapshot`, `useProxy` and the utils take no middleware: they find it from the proxy, so neither a builder for hooks in `valtio/react` nor an option on `useSnapshot` is needed. The maintainer first preferred a builder to idea 1 because of these functions, and then withdrew that reason.
 - Every name that the plugin system adds keeps the `unstable_` prefix, always, as Jotai's building blocks keep `INTERNAL_`. A middleware given to `proxy` itself needs such a name, as in `proxy(obj, { unstable_middleware })`, since `proxy` is stable.
@@ -99,16 +104,16 @@ All four need a new release for v3 anyway. valtio-reactive and valtio-observe im
 
 Per proxy or global is one of several choices. Each idea answers them in its own way:
 
-| Choice                                | Options                                                                                                                                                                                                                                             | Decided                                                               |
-| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| Scope: which proxies get a middleware | each proxy, and the plain objects assigned in it (1, 2); each type (5); every proxy created while a function runs, inherited the same way; every proxy created while it is registered, inherited the same way (6); a proxy that already exists (12) | each proxy; global can be added later                                 |
-| Unit: what a middleware wraps         | the Proxy handler, `(handler) => handler`; Valtio's building blocks for that proxy, such as its handler, `canProxy` and its snapshot step, `(blocks) => blocks`; operations that Valtio names, such as `set` and `delete`, with Valtio's meaning    | everything; `(blocks) => blocks` is one good option, not decided      |
-| Power: what a middleware can do       | change or skip an operation; only observe (7, 8, 13)                                                                                                                                                                                                | change, as in 1                                                       |
-| Composition                           | functions, composed by the code that creates the state; a list that Valtio orders                                                                                                                                                                   | an array, given by the code that creates the state; its order is open |
-| Split                                 | how much is in Valtio, and how much in valtio-plugin                                                                                                                                                                                                | primitives in Valtio ([requirements](#the-maintainers-requirements))  |
+| Choice                                | Options                                                                                                                                                                                                                                             | Decided                                                                             |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| Scope: which proxies get a middleware | each proxy, and the plain objects assigned in it (1, 2); each type (5); every proxy created while a function runs, inherited the same way; every proxy created while it is registered, inherited the same way (6); a proxy that already exists (12) | each proxy; global can be added later                                               |
+| Unit: what a middleware wraps         | the Proxy handler, `(handler) => handler`; Valtio's building blocks for that proxy, such as its handler, `canProxy` and its snapshot step, `(blocks) => blocks`; operations that Valtio names, such as `set` and `delete`, with Valtio's meaning    | everything, as `(blocks) => blocks` (shape A), returning the full blocks, an object |
+| Power: what a middleware can do       | change or skip an operation; only observe (7, 8, 13)                                                                                                                                                                                                | change, as in 1                                                                     |
+| Composition                           | functions, composed by the code that creates the state; a list that Valtio orders                                                                                                                                                                   | an array, given by the code that creates the state; its order is open               |
+| Split                                 | how much is in Valtio, and how much in valtio-plugin                                                                                                                                                                                                | primitives in Valtio ([requirements](#the-maintainers-requirements))                |
 
 - Scope during a call is a third way between per proxy and global: `unstable_withMiddleware(mw, () => unstable_deepProxy(obj))`. Each proxy created inside, by any function, gets the middleware, and objects assigned later inherit it from their parent. `proxyMap`, `proxySet` and `unstable_deepProxy` need no option. It is global only while the function runs, so importing a library changes nothing. The catch: it covers only the proxies created synchronously inside, not one created after an `await`.
-- What a middleware wraps is decided: everything. A handler alone would already stand in for `canProxy`, since it sees the initial writes, but `snapshot()` never calls the handler, so a snapshot step needs a block of its own. `(blocks) => blocks`, [shape A](#the-shape-of-a-middleware), is one good shape for it, over named building blocks, as in Jotai. Shape B is the one that wraps a creator, as in Zustand.
+- What a middleware wraps is decided: everything. A handler alone would already stand in for `canProxy`, since it sees the initial writes, but `snapshot()` never calls the handler, so a snapshot step needs a block of its own. `(blocks) => blocks`, [shape A](#the-shape-of-a-middleware), is the chosen shape, over named building blocks, as in Jotai. Shape B, not chosen, is the one that wraps a creator, as in Zustand.
 
 ## Attaching a middleware
 
@@ -120,9 +125,9 @@ A middleware is attached to a proxy when the proxy is created, and Valtio keeps 
 
 ### The shape of a middleware
 
-A middleware wraps everything that Valtio does for a proxy. These shapes do, and differ in what a middleware gets. The blocks are what Valtio uses for one proxy today, named and passed rather than replaced: its handler, `canProxy`, `objectIs`, the step that creates the Proxy, the step that makes a child's proxy, and its snapshot step, plus, in A, the creation of a proxy as a whole. Their list and their names are a later question. The handler is Valtio's built handler, so that a middleware doesn't see the internal callbacks that `createHandler` takes ([what goes wrong](#what-goes-wrong) #1). Valtio's own blocks call each other through the final blocks, the ones that reach Valtio after every middleware, as Jotai's building blocks read each other from the blocks they are given. So a middleware that replaces only `canProxy` changes what the handler's `set` proxies, which a handler built against an earlier copy of the blocks would not. Today `set` reads the module's `canProxy` and `objectIs` when it runs, and `unstable_replaceInternalFunction` reassigns them for every proxy.
+Decided: A. A middleware wraps everything that Valtio does for a proxy. These shapes do, and differ in what a middleware gets; the comparison is kept as the record. The blocks are what Valtio uses for one proxy today, named and passed rather than replaced: its handler, `canProxy`, `objectIs`, the step that creates the Proxy, the step that makes a child's proxy, and its snapshot step, plus, in A, the creation of a proxy as a whole. Their list is a later question, and so are their [keys](#block-keys). The handler is Valtio's built handler, so that a middleware doesn't see the internal callbacks that `createHandler` takes ([what goes wrong](#what-goes-wrong) #1). Valtio's own blocks call each other through the final blocks, the ones that reach Valtio after every middleware, as Jotai's building blocks read each other from the blocks they are given. So a middleware that replaces only `canProxy` changes what the handler's `set` proxies, which a handler built against an earlier copy of the blocks would not. Today `set` reads the module's `canProxy` and `objectIs` when it runs, and `unstable_replaceInternalFunction` reassigns them for every proxy.
 
-**A. Blocks in, blocks out (recommended, with a block for creation).**
+**A. Blocks in, blocks out (chosen, with a block for creation).**
 
 ```js
 const logger = (blocks) => ({
@@ -146,13 +151,14 @@ const registry = (blocks) => ({
 ```
 
 - One shape for everything, as Jotai's building blocks are one object. The array composes as functions.
+- A middleware returns the full blocks, as with `...blocks` above, not only what it changes. Some blocks can be `undefined`, so Valtio merges nothing and uses what the last middleware returns.
 - The creation of a proxy is a block too, as the maintainer pointed out: what `proxy()` does for an object that has no proxy yet. A middleware that wraps it sees the object before creation and the proxy after it is registered and initialized, so it can subscribe to the proxy or read its initial state, as above. It can also change the object, or return another value. So A covers what B does before and after creation: B's middleware is A's wrapper around `createProxy`. B can also pass other blocks into one creation. In A, a change to the blocks applies to every proxy that shares them, so a change for some objects only is a block that checks the object it is given, as every block but `objectIs` is.
 - Wrapping, a trap, rather than a listener such as `onCreate(proxyObject)`: a wrapper can do what a listener does, and also change the object or what is returned. valtio-plugin can offer a listener on top.
 - Proposed: the blocks are composed once, when `proxy()` is called with the option. `proxy()` creates the root with the composed `createProxy`, and the child step calls the same `createProxy`, so a wrapper sees the root and every child. The parent keeps the blocks, so a plain object assigned later, such as `state.extra = { b: 2 }`, goes through them too. An existing proxy assigned in keeps its own blocks, and a `proxy()` call made elsewhere with the option, such as `state.x = proxy(obj, options)` or one inside `unstable_deepProxy`, composes its own.
 - Without a block for creation, a middleware sees the object and its proxy only by wrapping the step that creates the Proxy, which runs before the proxy is registered and initialized. It can record the pair there, as valtio-kit's debug mode needs in place of `proxyCache`, but it can't subscribe to the new proxy or read its initial state.
 - The catch: each middleware spreads `...blocks`, and one that wraps part of a block, as `logger` wraps the handler's `set`, keeps the rest of that block by hand.
 
-**B. A wrapper around creation.**
+**B. A wrapper around creation (not chosen).**
 
 ```js
 const logger = (next) => (baseObject, blocks) => {
@@ -169,7 +175,7 @@ const logger = (next) => (baseObject, blocks) => {
 - The array would compose as Redux's middlewares do: the first one gets the call and calls the next one. Whether the first entry runs first is still open.
 - The catch: one more level of functions. A middleware returns the proxy that `next` returns. One that doesn't returns no proxy, and `snapshot` and `subscribe` throw on what it returns instead, so Valtio doesn't check, and the documentation states the rule.
 
-**C. An object of wrappers, one for each block (out).**
+**C. An object of wrappers, one for each block (not chosen).**
 
 ```js
 const logger = {
@@ -184,6 +190,38 @@ const logger = {
 - The catch: it reads like v2's `unstable_replaceInternalFunction`, one function at a time, though for one proxy and composed rather than replaced. A middleware that needs two blocks to agree keeps its state in a closure. Like A, it sees the registered proxy only through a block for creation. The maintainer's reply names A or B, or another shape, not C.
 
 Not shapes for this, since they don't wrap everything: trap factories, as in [idea 6](#idea-6-in-detail-the-first-draft), which don't reach snapshots, and hooks for operations that Valtio names, such as valtio-plugin's `beforeChange` and `afterChange`, which valtio-plugin can build on any of A, B or C.
+
+### Block keys
+
+The blocks are an object, since what they are isn't defined yet and more may be added. Jotai v2 used an array. Jotai v3 changed to an object with one-letter keys, exported as constants such as `INTERNAL_KEY_readAtomState`, whose value is `'r'`. The question is whether Valtio's keys are full names or one-letter keys.
+
+```js
+// full names
+const logger = (blocks) => ({
+  ...blocks,
+  createProxy: wrap(blocks.createProxy),
+})
+
+// one-letter keys, as in Jotai v3
+import { unstable_KEY_CREATE_PROXY as KEY_CREATE_PROXY } from 'valtio/vanilla'
+const logger = (blocks) => ({
+  ...blocks,
+  [KEY_CREATE_PROXY]: wrap(blocks[KEY_CREATE_PROXY]),
+})
+```
+
+Measured on Jotai 3.1.0's `dist/vanilla/internals.js`, which has 30 keys read in 115 places, minified with terser 5.48.0 (`--module -c passes=2 -m`) and gzipped with `gzip -9`, in bytes:
+
+| Keys                                               | Minified        | Gzipped     |
+| -------------------------------------------------- | --------------- | ----------- |
+| one-letter, through constants, as Jotai ships them | 8,704           | 3,567       |
+| full names, through constants                      | 9,103 (+399)    | 3,620 (+53) |
+| full names, read directly, `blocks.readAtomState`  | 10,468 (+1,764) | 3,585 (+18) |
+
+A minifier doesn't shorten property names, so full names read directly add about 20% minified. Gzip compresses the repeated names, so the cost after gzip is 18 bytes, 0.5%. Constants with full names cost more than reading the names directly, because the exported constants are kept. Valtio would have about seven blocks, a quarter of Jotai's, so its cost would be smaller.
+
+- **Full names (recommended).** A middleware reads `blocks.createProxy` with no import, TypeScript lists the names, and a logged object shows them. No key is a constant to export with the `unstable_` prefix. The catch: it differs from Jotai v3, and the minified size before gzip grows.
+- **One-letter keys with constants.** As in Jotai v3, the smallest minified. The catch: a middleware imports a constant for each block that it touches, such as `unstable_KEY_CREATE_PROXY`, and a logged object shows `c` and the other letters.
 
 ### Which functions take the option
 
@@ -313,7 +351,7 @@ const logger = (handler) => ({
 const state = proxy({ count: 0 }, { unstable_middleware: [logger] })
 ```
 
-- Chosen, with the option named `unstable_middleware` and an array of middlewares ([Decided](#decided)).
+- Chosen, with the option named `unstable_middleware`, an array of middlewares, and a middleware of [shape A](#the-shape-of-a-middleware), `(blocks) => blocks`, over named blocks as in idea 3, rather than the handler alone as below ([Decided](#decided)).
 - A middleware takes Valtio's handler and returns the handler to use, as Zustand's middleware wraps a store creator. Middlewares are passed as an array: `proxy(obj, { unstable_middleware: [logger, validate] })`. Valtio's handler has no `get` in production, so a middleware falls back to `Reflect.get`.
 - An object assigned into the proxy gets a proxy with the same middleware: Valtio's `set`, which the middleware calls as `handler.set`, makes it with `proxy(value, middleware)`, so the middleware doesn't. A value that is already a proxy keeps its own.
 - Valtio keeps no global state for it and replaces nothing.
