@@ -136,7 +136,7 @@ const unregister = unstable_registerFoooo((blocks, baseObject) => ({
 }))
 ```
 
-Either way, the middleware wraps every building block of a proxy. Valtio calls it once when the proxy is created, before `new Proxy`, and the proxy keeps the blocks that it returns. Those blocks, such as its `set` and `canProxy`, run for the initial writes. A plain object assigned later gets its proxy from the parent's blocks, which run the parent's middleware again for the child, so a proxy's subtree has its middleware. Under global, that is the list registered when the first proxy of the subtree was created: the registry isn't read again for a child. Jotai has both forms: building blocks for a store that the app creates, and `INTERNAL_overrideCreateStore(fn)`, which wraps the creation of every store created after it.
+Either way, the middleware wraps every building block of a proxy. Valtio calls it once when the proxy is created, before `new Proxy`, and the proxy keeps the blocks that it returns. Those blocks, such as its `set` and `canProxy`, run for the initial writes. A plain object assigned later gets its proxy from the parent's blocks, which run the parent's middleware again for the child, so the plain objects assigned under a proxy have its middleware. An existing proxy assigned in keeps its own. Under global, that is the list registered when the first proxy of the subtree was created: the registry isn't read again for a child. Jotai has both forms: building blocks for a store that the app creates, and `INTERNAL_overrideCreateStore(fn)`, which wraps the creation of every store created after it.
 
 **Per proxy**
 
@@ -163,7 +163,7 @@ Pros:
 - valtio-reactive, valtio-observe and valtio-plugin register once, where they replace functions today, and valtio-kit's debug mode can replace its source patch.
 - An app-wide concern, such as logging, devtools or read tracking, is one line.
 - The plugin system is one `unstable_` function. No stable signature changes.
-- A library can build per proxy on it. Because a middleware wraps everything, including the step that makes a child's proxy, valtio-plugin can apply a middleware to the proxies that it creates and to their children, and return the blocks unchanged for the rest, as its `createInstance` scopes its plugins today. Its child step has to pass the instance on, such as by marking the child before Valtio creates it: the global middleware runs again for each child, and would give an unmarked one the unchanged blocks.
+- A library can build per proxy on it. Because a middleware wraps everything, including the step that makes a child's proxy, valtio-plugin can apply a middleware to the proxies that it creates and to their children, and return the blocks unchanged for the rest, as its `createInstance` scopes its plugins today. Its child step has to pass the instance on, such as by marking the child in a `WeakSet` before Valtio creates it, not with an own key, which a snapshot would copy: the global middleware runs again for each child, and would give an unmarked one the unchanged blocks.
 
 Cons:
 
