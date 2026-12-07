@@ -1,8 +1,8 @@
 # Valtio v3 Plugins — Design Proposal
 
-**Status: designing the builder.** From the [thirteen ideas](#ideas), the maintainer chose [a builder](#the-builder) that returns its own functions, `const { proxy, snapshot } = unstable_createFoooo(middleware)`, and every name of the plugin system keeps the `unstable_` prefix ([requirements](#the-maintainers-requirements)). [Question 1](#questions-for-you) asks how `useSnapshot` gets a builder's snapshot. Nothing is implemented, and no implementation PR is open. This document replaces `unstable_replaceInternalFunction`, as [discussion #1177](https://github.com/pmndrs/valtio/discussions/1177) asks, and reconsiders `unstable_getInternalStates`. It follows the [O(1) subscription design](https://github.com/daishikato/valtio/blob/v3-o1-subscription-wip/design/v3-o1-subscription.md), which kept both functions as they were and left this work to a follow-up (its question 7).
+**Status: choosing where a middleware is registered.** From the [thirteen ideas](#ideas), the maintainer's direction is a middleware [attached to proxies](#attaching-a-middleware), which stays with each one, so `snapshot` and `useSnapshot` take none. Every name of the plugin system keeps the `unstable_` prefix ([requirements](#the-maintainers-requirements)). [Question 1](#questions-for-you) asks whether a middleware is given to each proxy or registered for all of them. Nothing is implemented, and no implementation PR is open. This document replaces `unstable_replaceInternalFunction`, as [discussion #1177](https://github.com/pmndrs/valtio/discussions/1177) asks, and reconsiders `unstable_getInternalStates`. It follows the [O(1) subscription design](https://github.com/daishikato/valtio/blob/v3-o1-subscription-wip/design/v3-o1-subscription.md), which kept both functions as they were and left this work to a follow-up (its question 7).
 
-**How to read it.** Start with the [design policy](#design-policy), the [requirements](#the-maintainers-requirements) and [the builder](#the-builder). The table in [Ideas](#ideas) compares all thirteen ideas. [Today](#today) shows who uses the two functions and what goes wrong with them. Each idea has its own section after the table. Idea 6's detail and the appendix hold the evidence that the ideas rely on.
+**How to read it.** Start with the [design policy](#design-policy), the [requirements](#the-maintainers-requirements) and [Attaching a middleware](#attaching-a-middleware). The table in [Ideas](#ideas) compares all thirteen ideas. [Today](#today) shows who uses the two functions and what goes wrong with them. Each idea has its own section after the table. Idea 6's detail and the appendix hold the evidence that the ideas rely on.
 
 ## Design policy
 
@@ -21,20 +21,21 @@ Simple and predictable. The implementation follows clear contracts, and the docs
 - **Not v2's approach.** Replacing internal functions is hard to understand and unpredictable, and exposing internal state directly isn't a nice architecture. v3 differs from v2 here; the exact idea is open.
 - **Primitives in Valtio.** Preferred: Valtio v3 provides very primitive things, and valtio-plugin covers more DX on top. The other way is valtio-plugin as a thin wrapper around Valtio v3.
 - **At least ten different ideas**, to choose from.
-- **A builder, not an argument.** `proxy(obj, middleware)` isn't nice, because the middleware would have to be passed everywhere, including to `snapshot` and `useSnapshot`. A builder is better: `const { proxy, snapshot } = unstable_createFoooo(middleware)`. How it works with `useSnapshot` is open.
+- **A middleware stays with its proxy.** At first: `proxy(obj, middleware)` isn't nice, because the middleware would have to be passed everywhere, including to `snapshot` and `useSnapshot`, and a builder would be better, `const { proxy, snapshot } = unstable_createFoooo(middleware)`, though how to do it with `useSnapshot` was unclear. Then: that was a misunderstanding, as all that's needed is to attach the middleware to `proxy`, and `snapshot` and `useSnapshot` can access it anyway.
+- **A global registration might be an option**: `unstable_registerFoooo(middlewareOrSomething)`.
 - **Always unstable.** The plugin system is an always-unstable feature, as in Jotai and unlike Zustand, so using it keeps the `unstable_` prefix. This is almost a requirement.
 
 ## Questions for you
 
-1. **How `useSnapshot` gets a builder's snapshot.** `useSnapshot`, `useProxy` and the utils call Valtio's own `snapshot`. The [options](#how-usesnapshot-gets-the-builders-snapshot) are that the proxy remembers its builder (recommended), that `valtio/react` builds the hooks too, or that a builder doesn't change snapshots. The questions after this one, what a middleware gets and returns and the builder's name, depend on it.
+1. **Per proxy or global.** A middleware is given to the proxies that it applies to, as in ideas 1 and 2, or registered for every proxy created afterward, as in idea 6 and `unstable_registerFoooo`. The [comparison](#per-proxy-or-global) recommends global, because all four libraries that use the old functions act on all state. The questions after this one, what a middleware gets and returns and its names, depend on it.
 
 ### Decided
 
 - The [design policy](#design-policy) applies to every step, as in the O(1) subscription design.
 - Scope: replace `unstable_replaceInternalFunction` with a pluggable architecture ([#1177](https://github.com/pmndrs/valtio/discussions/1177)), and reconsider `unstable_getInternalStates`. The O(1) subscription design's f1 kept both as they were for this follow-up.
 - The [maintainer's requirements](#the-maintainers-requirements) above.
-- [A builder](#the-builder) that returns its own functions, from ideas 2, 3 and 4. Not idea 1: its middleware would have to be passed to every call, `snapshot` and `useSnapshot` included, and it puts the plugin system into the signature of `proxy`, which has no `unstable_` prefix.
-- Every name that the plugin system adds keeps the `unstable_` prefix, always, as Jotai's building blocks keep `INTERNAL_`.
+- A middleware is [attached to proxies](#attaching-a-middleware) and stays with each one. `snapshot`, `useSnapshot`, `useProxy` and the utils take no middleware: they find it from the proxy, so neither a builder for hooks in `valtio/react` nor an option on `useSnapshot` is needed. The maintainer first preferred a builder to idea 1 because of these functions, and then withdrew that reason.
+- Every name that the plugin system adds keeps the `unstable_` prefix, always, as Jotai's building blocks keep `INTERNAL_`. A middleware given to `proxy` itself needs such a name, as in `proxy(obj, { unstable_middleware })`, since `proxy` is stable.
 - No change to v2.
 - This document is the design of record. Its PR holds only this document, and each step lands as its own PR into `v3`.
 
@@ -77,48 +78,46 @@ All four need a new release for v3 anyway. valtio-reactive and valtio-observe im
 4. **`objectIs` has no user** outside Valtio's tests.
 5. **`unstable_getInternalStates` exposes mutable state.** Any code can change a registry and break Valtio. Valtio's own utils depend on it, so each internal change shows to every library that reads it. v3 already changed the entries of `proxyStateMap` and added three states.
 
-## The builder
+## Attaching a middleware
+
+A middleware is attached to a proxy when the proxy is created, and Valtio keeps it in the proxy's state.
+
+- Valtio's `set` makes the proxy of an assigned plain object with the same middleware, so nested objects get it. A value that is already a proxy keeps its own.
+- `snapshot`, `useSnapshot`, `useProxy` and the utils take no middleware. A snapshot copies the proxy's object directly, not through its traps, so a middleware that changes only traps doesn't reach snapshots. If a middleware can also change how snapshots are made, which is open, Valtio's `snapshot(p)` finds it in the state of `p` and of each proxy nested in it. That also fixes [what goes wrong](#what-goes-wrong) #3.
+- Nothing is replaced. A proxy created without a middleware has Valtio's own handler, at today's cost.
+
+### Per proxy or global
 
 ```js
-// in a library, such as valtio-plugin; the name is open
-export const { proxy, snapshot } = unstable_createFoooo(middleware)
+// per proxy, as in ideas 1 and 2
+const state = proxy({ count: 0 }, { unstable_middleware: logger })
+export const proxy = unstable_createProxy(logger) // or a library's own proxy
+
+// global, as in idea 6; the name is open
+const unregister = unstable_registerFoooo(logger)
+const state = proxy({ count: 0 }) // created with logger
 ```
 
-- The builder returns its own functions. Valtio's exports don't change, and nothing is replaced.
-- Built proxies share Valtio's registries, as in ideas 2 and 3, rather than having their own, as in idea 4. So `isProxyObject`, `subscribe`, `useSnapshot`, `useProxy` and the utils work with a built proxy, and a built proxy can be nested in Valtio's own, or the other way round.
-- The built `set` makes the proxy of an assigned plain object with the built `proxy`, so nested objects get the middleware.
-- Every name that it adds keeps the `unstable_` prefix.
-- Open after question 1: what a middleware gets and returns, and the builder's name.
+|                      | Per proxy                                                         | Global                                                                                              |
+| -------------------- | ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| Which proxies        | those created with it, and plain objects assigned under them      | every proxy created while it is registered, including those of `proxyMap`, `proxySet` and libraries |
+| Who chooses          | the code that creates the state                                   | any code that runs first, such as a library when it is imported                                     |
+| Two middlewares      | composed as functions, by the code that creates the state         | composed in the order of registration, for all state                                                |
+| State created before | doesn't get it                                                    | doesn't get it, and keeps it after `unregister` if created meanwhile                                |
+| Today's users        | each exports its own `proxy`, and apps create their state with it | each registers once, as each replaces functions today                                               |
+| In Valtio            | the middleware in each proxy's state, which `set` passes down     | a list that `proxy()` reads each time it creates a proxy                                            |
 
-### How `useSnapshot` gets the builder's snapshot
+Global is recommended. All four libraries in [Who uses them](#who-uses-them) hook into every proxy today, and valtio-plugin narrows that to its instances itself. Also, a library can't reach the proxies that Valtio's own `proxy` creates, so it can't build global on per proxy. The reverse works: a global middleware is called each time a proxy is created, so it can leave a proxy alone. Per proxy is the more predictable one: the middleware shows where the state is created, and importing a library changes nothing else.
 
-`useSnapshot` calls Valtio's own `snapshot`, in `valtio/react`, which can't be built from `valtio/vanilla`. So do `useProxy`, `devtools` and the other utils. That matters only if a middleware changes how snapshots are made: a handler doesn't, since a snapshot copies the proxy's object directly, not through its traps. No library changes snapshots today: only Valtio's tests replace `createSnapshot`, to count calls ([Who uses them](#who-uses-them)).
-
-**A. The proxy remembers its builder (recommended).** Each built proxy's state keeps the builder's snapshot step, and Valtio's `snapshot(p)` uses the step of `p` and of each proxy nested in it. `useSnapshot`, `useProxy` and the utils then get the builder's snapshots with nothing to pass or import. The builder's `snapshot` is Valtio's own, returned so that a library can export both.
-
-- In Valtio: one more entry in each proxy's state, and a lookup in `snapshot`.
-- Nested snapshots use their own step, which also fixes [what goes wrong](#what-goes-wrong) #3.
-- Nothing is replaced: Valtio's own proxies keep Valtio's step, and the proxy, not the caller, decides how it is copied.
-
-**B. `valtio/react` builds the hooks too.** It exports a builder for hooks, such as `const { useSnapshot, useProxy } = unstable_createFoooHooks(snapshot)`, and the library exports those hooks.
-
-- In Valtio: a second builder, and no lookup.
-- The catch: Valtio's own `useSnapshot`, `devtools` or `snapshot`, given a built proxy, uses Valtio's step without a warning, so the wrong import fails silently.
-
-**C. A builder doesn't change snapshots.** It returns only `proxy`, whose middleware changes the traps and which values get a proxy. Valtio's `snapshot` and `useSnapshot` stay as they are.
-
-- In Valtio: nothing for snapshots.
-- The catch: no plugin can change a snapshot, such as to leave a field out. The tests count snapshots with a mock of `snapshot` instead ([appendix](#counting-snapshots-without-a-hook)).
-
-Not proposed: an option such as `useSnapshot(p, { snapshot })`, which is the passing everywhere that rules out idea 1, and a React context for the builder, as Jotai's `Provider` does for a store, since a proxy isn't tied to a part of the React tree.
+Valtio could have both on one mechanism, with global as the middleware that `proxy` uses when it is given none. That is two APIs to keep unstable, so this document proposes one.
 
 ## Ideas
 
-The maintainer chose [a builder](#the-builder), from 2, 3 and 4, and not 1 ([Decided](#decided)). The ideas stay listed, since others, such as 8 or 13, can be added next to it.
+The maintainer's direction, a middleware [attached to proxies](#attaching-a-middleware), is that of ideas 1, 2, 5, 6 and 12, and [question 1](#questions-for-you) is between 1 or 2 and 6. The ideas stay listed, since others, such as 8 or 13, can be added next to it.
 
 Every idea removes `unstable_replaceInternalFunction`. Unless an idea says otherwise, `unstable_getInternalStates` goes too, as in the [first draft](#unstable_getinternalstates), and libraries use `isProxyObject` and `unstable_isRef` instead. In the table, "Reaches" says which proxies a plugin applies to, "Can" says whether it only observes or can also change or skip an operation, and "In Valtio" says what Valtio adds for it.
 
-A wrapper around `proxy` alone doesn't reach nested objects, because Valtio's `set` makes the proxy of an assigned object itself. So each idea passes something down to child proxies, works on every proxy, or adds no code to Valtio and asks the app to wrap nested objects.
+A wrapper around `proxy` alone doesn't reach nested objects, because Valtio's `set` makes the proxy of an assigned object itself. So each idea passes something down to child proxies, works on every proxy, decides for each object on its own, as 5 does, or adds no code to Valtio and asks the app to wrap nested objects.
 
 | #   | Idea                                                                                     | Reaches                                                              | Can            | In Valtio                                                                  | Closest to           |
 | --- | ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------- | -------------- | -------------------------------------------------------------------------- | -------------------- |
@@ -231,7 +230,7 @@ const stop = unstable_observe({
 })
 ```
 
-- Valtio calls observers for every proxy, including those created before. In production, every handler's prototype is one shared object, which gets the read traps (`get`, `has`, `ownKeys` and `getOwnPropertyDescriptor`) only while an observer is registered. In development, Valtio's own `get` trap shadows the prototype's, so it calls the observers itself. `set` and `deleteProperty` are Valtio's own traps, so they call `onWrite` from inside and check the list even when it is empty.
+- Valtio calls observers for every proxy, including those created before. In production, every handler's prototype is one shared object, which gets the read traps (`get`, `has`, `ownKeys` and `getOwnPropertyDescriptor`) only while an observer is registered. In development, Valtio's own `get` trap shadows the prototype's, so it calls the observers itself. `set` and `deleteProperty` are Valtio's own traps, so they call `onWrite` from inside and check the list even when it is empty. `onWrite` is called for the writes that notify, as in 13: not for an assignment of the current value, and for the writes that initialize a proxy.
 - With no observer, the shared prototype still costs about 1 ns per read through a proxy, about 9% ([appendix](#trap-cost)).
 - An observer can't change an operation, so it can't break Valtio's bookkeeping. One that writes to a proxy runs `set` again, and can loop.
 - The catch: `onRead(proxyObject, key)` is enough for valtio-reactive. `onWrite(proxyObject, key)` doesn't pass the previous value, which valtio-observe reports. valtio-plugin's veto and transforms have no replacement.
@@ -264,7 +263,7 @@ register(p) // initializes p; isProxyObject, snapshot and subscribe work with it
 
 ### 10. An outer layer, with no code in Valtio
 
-- The library wraps Valtio's proxy in its own Proxy, as `useProxy` does. It wraps nested values as they are read, and unwraps values that are written. It exports a `proxy`, a `snapshot` and a `subscribe` that unwrap. It works on v3 ([appendix](#layers-with-no-code-in-valtio)).
+- The library wraps Valtio's proxy in its own Proxy. It wraps nested values as they are read, and unwraps values that are written. It exports a `proxy`, a `snapshot` and a `subscribe` that unwrap. It works on v3 ([appendix](#layers-with-no-code-in-valtio)).
 - The catch: `isProxyObject` is false for the wrapper, so Valtio's functions need the inner proxy. The library keeps one wrapper for each inner proxy, or `state.nested === state.nested` is false; the check in the appendix didn't. Reads and writes made without the wrapper aren't seen. Each object has two proxies.
 
 ### 11. An under layer, with no code in Valtio
@@ -296,9 +295,11 @@ const stop = unstable_onWrite((proxyObject, keys) => {
 ```
 
 - Every write that notifies already goes through one place in each proxy, with the keys that it changed. Valtio calls the listeners there, for every proxy, including those created before. Cursor's review suggested it.
+- When: after the new value is stored and the version is bumped, so `snapshot()` in a listener has the write, and before subscribers' callbacks run. An assignment of the current value doesn't notify, so it isn't reported. The writes that initialize a proxy are, so a listener registered at import sees them.
+- `keys` are the keys whose values changed: with a shorter `length`, the removed indices too, and with an index past the end, `length`. A key that is added or deleted also changes the key list, which Valtio reports with an internal symbol today, so the listener gets that as a flag.
 - Reads keep the path that they have today, and no handler gets a prototype, so with no listener, only a write checks an empty list.
-- It suits a library that logs or syncs writes, such as valtio-kit's debug mode, which patches Valtio's source for this today.
-- The catch: it observes writes only, with keys and not values, so it covers neither valtio-reactive's reads nor valtio-plugin's veto and transforms.
+- It suits a library that logs or syncs which keys changed.
+- The catch: it observes writes only, with keys and not values, so it covers neither valtio-reactive's reads nor valtio-plugin's veto and transforms. valtio-kit's debug log, which patches Valtio's source today, wants the operation and the previous value, which are gone by then. A listener that writes runs another notification, and can loop.
 
 ## Idea 6 in detail: the first draft
 
@@ -432,10 +433,10 @@ For the first draft:
 
 Each step is its own PR into `v3`, reviewed and merged before the next one starts.
 
-| PR  | Scope                                                                                                                                                       | Needs | Notes                                                                                                       |
-| --- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- | ----------------------------------------------------------------------------------------------------------- |
-| p1  | The builder; `unstable_replaceInternalFunction` removed; the tests that count snapshots mock `snapshot`                                                     | —     | Not opened. Waits for [question 1](#questions-for-you). Updates the Hacks docs page and the migration guide |
-| p2  | If the builder doesn't keep it, `unstable_getInternalStates` removed; the internals move to `src/vanilla/internals.ts`, and the utils and tests import them | —     | Not opened. Waits for [question 1](#questions-for-you)                                                      |
+| PR  | Scope                                                                                                                                                      | Needs | Notes                                                                                                       |
+| --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- | ----------------------------------------------------------------------------------------------------------- |
+| p1  | Middlewares; `unstable_replaceInternalFunction` removed; the tests that count snapshots mock `snapshot`                                                    | —     | Not opened. Waits for [question 1](#questions-for-you). Updates the Hacks docs page and the migration guide |
+| p2  | If the design doesn't keep it, `unstable_getInternalStates` removed; the internals move to `src/vanilla/internals.ts`, and the utils and tests import them | —     | Not opened. Waits for [question 1](#questions-for-you)                                                      |
 
 ## Out of scope
 
