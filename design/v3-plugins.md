@@ -1,6 +1,6 @@
 # Valtio v3 Plugins — Design Proposal
 
-**Status: designing the blocks.** Decided: middlewares are given to each proxy as an array, `proxy(obj, { unstable_middleware: [a, b] })`, and `proxyMap` and `proxySet` take the same option. There is no global middleware for now; it can be added later. A middleware wraps everything, like Zustand's middleware or Jotai's building blocks, and stays with its proxy, so `snapshot` and `useSnapshot` take none. Every name of the plugin system keeps the `unstable_` prefix ([requirements](#the-maintainers-requirements)). A middleware is [shape A](#the-shape-of-a-middleware), `(blocks) => blocks`: it returns the full blocks, which are an object, and the creation of a proxy is one of them. [Question 1](#questions-for-you) is whether the blocks' keys are full names or one-letter keys, as in Jotai v3. Nothing is implemented, and no implementation PR is open. This document replaces `unstable_replaceInternalFunction`, as [discussion #1177](https://github.com/pmndrs/valtio/discussions/1177) asks, and reconsiders `unstable_getInternalStates`. It follows the [O(1) subscription design](https://github.com/daishikato/valtio/blob/v3-o1-subscription-wip/design/v3-o1-subscription.md), which kept both functions as they were and left this work to a follow-up (its question 7).
+**Status: designing the blocks.** Decided: middlewares are given to each proxy as an array, `proxy(obj, { unstable_middleware: [a, b] })`, and `proxyMap` and `proxySet` take the same option. There is no global middleware for now; it can be added later. A middleware wraps everything, like Zustand's middleware or Jotai's building blocks, and stays with its proxy, so `snapshot` and `useSnapshot` take none. Every name of the plugin system keeps the `unstable_` prefix ([requirements](#the-maintainers-requirements)). A middleware is [shape A](#the-shape-of-a-middleware), `(blocks) => blocks`: it returns the full blocks, which are an object, and the creation of a proxy is one of them. Its keys are full names, read directly. [Question 1](#questions-for-you) is [the option's name](#the-options-name). Nothing is implemented, and no implementation PR is open. This document replaces `unstable_replaceInternalFunction`, as [discussion #1177](https://github.com/pmndrs/valtio/discussions/1177) asks, and reconsiders `unstable_getInternalStates`. It follows the [O(1) subscription design](https://github.com/daishikato/valtio/blob/v3-o1-subscription-wip/design/v3-o1-subscription.md), which kept both functions as they were and left this work to a follow-up (its question 7).
 
 **How to read it.** Start with the [design policy](#design-policy), the [requirements](#the-maintainers-requirements), [Design choices](#design-choices) and [Attaching a middleware](#attaching-a-middleware). The table in [Ideas](#ideas) compares all thirteen ideas. [Today](#today) shows who uses the two functions and what goes wrong with them. Each idea has its own section after the table. Idea 6's detail and the appendix hold the evidence that the ideas rely on.
 
@@ -42,10 +42,11 @@ Simple and predictable. The implementation follows clear contracts, and the docs
 - **Blocks are an object.** What the blocks are isn't defined yet, and more may be added along the way, so the blocks are an object rather than an array. Jotai v2 used an array, and Jotai v3 changed to an object.
 - **Other names than "middleware".** The maintainer asked for alternatives to the name.
 - **Block keys are open.** To keep its production code small, Jotai v3 uses one-letter keys, such as `KEY_CREATE_PROXY = 'c'` rather than a `createProxy` key. Whether Valtio v3 follows it isn't certain.
+- **Full names, read directly.** Valtio's blocks won't be too many, so the keys are full names that aren't too long, read directly. The maintainer expected full names through constants and full names read directly to be identical after minification; [they aren't](#block-keys), and the conclusion is the same.
 
 ## Questions for you
 
-1. **Block keys: full names or one-letter keys?** [Measured](#block-keys) on Jotai 3.1.0, full names read directly, such as `blocks.readAtomState`, add 17 bytes gzipped, 0.5%, and about 20% minified before gzip. Valtio would have about a quarter as many blocks. Recommended: full names, such as `blocks.createProxy`, with no constant to import. The alternative is one-letter keys with exported constants, as in Jotai v3. The questions after this one are the option's name, `unstable_middleware` or another, the list of blocks, the order of the array, whether `unstable_deepProxy` takes the option, and whether `unstable_getInternalStates` goes.
+1. **The option's name: `unstable_middleware` or another?** [The options](#the-options-name) include `unstable_enhancers`, which is recommended: Jotai v3 has a block of the same shape, `enhanceBuildingBlocks`, `(buildingBlocks, store) => buildingBlocks`, and Redux's store enhancer wraps the creation of a store. The questions after this one are the list of blocks, the order of the array, whether `unstable_deepProxy` takes the option, and whether `unstable_getInternalStates` goes.
 
 ### Decided
 
@@ -55,7 +56,8 @@ Simple and predictable. The implementation follows clear contracts, and the docs
 - Per proxy: middlewares are given to each proxy as `proxy(obj, { unstable_middleware: [a, b] })`, the maintainer's original idea, and `proxyMap` and `proxySet` take the same `ProxyOption`. No global middleware for now. It can be added later, on the same mechanism ([comparison](#per-proxy-or-global)). `unstable_middleware` is the working name: the maintainer asked for other names, and the name is a later question.
 - A middleware wraps everything, like Zustand's middleware or Jotai's building blocks, for full flexibility. Nothing is replaced. Its shape is [A](#the-shape-of-a-middleware), `(blocks) => blocks`, with the creation of a proxy as a block that a middleware wraps, a trap rather than a listener. B and C are not chosen.
 - A middleware returns the full blocks, not a part for Valtio to merge, because some blocks can be `undefined`. Jotai 3.1.0 has one: its blocks are built with `[KEY_enhanceBuildingBlocks]: undefined`, and a merge that skips `undefined` would drop it.
-- The blocks are an object, not an array, since what they are isn't defined yet and more may be added. Jotai v2 used an array, and Jotai v3 changed to an object. Their keys are [open](#block-keys).
+- The blocks are an object, not an array, since what they are isn't defined yet and more may be added. Jotai v2 used an array, and Jotai v3 changed to an object.
+- The blocks' [keys](#block-keys) are full names that aren't too long, read directly, such as `blocks.createProxy`, since Valtio's blocks won't be many. No key is a constant to export.
 - Middlewares are passed as an array, such as `{ unstable_middleware: [logger, validate] }`. The order in which they wrap each other is open.
 - A middleware is [attached to proxies](#attaching-a-middleware) and stays with each one. `snapshot`, `useSnapshot`, `useProxy` and the utils take no middleware: they find it from the proxy, so neither a builder for hooks in `valtio/react` nor an option on `useSnapshot` is needed. The maintainer first preferred a builder to idea 1 because of these functions, and then withdrew that reason.
 - Every name that the plugin system adds keeps the `unstable_` prefix, always, as Jotai's building blocks keep `INTERNAL_`. A middleware given to `proxy` itself needs such a name, as in `proxy(obj, { unstable_middleware })`, since `proxy` is stable.
@@ -194,7 +196,7 @@ Not shapes for this, since they don't wrap everything: trap factories, as in [id
 
 ### Block keys
 
-The blocks are an object, since what they are isn't defined yet and more may be added. Jotai v2 used an array. Jotai v3 changed to an object with one-letter keys, exported as constants such as `INTERNAL_KEY_readAtomState`, whose value is `'r'`. The question is whether Valtio's keys are full names or one-letter keys.
+The blocks are an object, since what they are isn't defined yet and more may be added. Jotai v2 used an array. Jotai v3 changed to an object with one-letter keys, exported as constants such as `INTERNAL_KEY_readAtomState`, whose value is `'r'`. Decided: Valtio's keys are full names that aren't too long, read directly, since its blocks won't be many.
 
 ```js
 // full names
@@ -219,10 +221,32 @@ Measured on Jotai 3.1.0's `dist/vanilla/internals.js`, which has 30 keys, set in
 | full names, through constants                      | 9,103 (+399)    | 3,608 (+54) |
 | full names, read directly, `blocks.readAtomState`  | 10,468 (+1,764) | 3,571 (+17) |
 
-A minifier doesn't shorten property names, so full names read directly add about 20% minified. Gzip compresses the repeated names, so the cost after gzip is 17 bytes, 0.5%. Constants with full names cost more than reading the names directly, because the exported constants are kept. Valtio would have about seven blocks, a quarter of Jotai's, so its cost would be smaller.
+A minifier doesn't shorten property names, so full names read directly add about 20% minified. Gzip compresses the repeated names, so the cost after gzip is 17 bytes, 0.5%. Valtio would have about seven blocks, a quarter of Jotai's, so its cost would be smaller.
 
-- **Full names (recommended).** A middleware reads `blocks.createProxy` with no import, TypeScript lists the names, and a logged object shows them. No key is a constant to export with the `unstable_` prefix. The catch: it differs from Jotai v3, and the minified size before gzip grows.
-- **One-letter keys with constants.** As in Jotai v3, the smallest minified. The catch: a middleware imports a constant for each block that it touches, such as `unstable_KEY_CREATE_PROXY`, and a logged object shows `c` and the other letters.
+Full names through constants and full names read directly don't minify to the same code. A minifier puts a constant's value in place of the constant only where that is shorter. Terser does it for a one-letter key, writing `o.r` for `o[KEY_readAtomState]`, but keeps a full name in one variable and reads it as `o[t]`. That is smaller minified and, in these measurements, larger gzipped. It holds with the key exports left out, as in an app that doesn't import them:
+
+| Keys, without their exports   | Minified       | Gzipped      |
+| ----------------------------- | -------------- | ------------ |
+| one-letter, through constants | 7,706          | 3,283        |
+| full names, through constants | 8,115 (+409)   | 3,409 (+126) |
+| full names, read directly     | 8,887 (+1,181) | 3,310 (+27)  |
+
+- **Full names, read directly (chosen).** A middleware reads `blocks.createProxy` with no import, TypeScript lists the names, and a logged object shows them. No key is a constant to export with the `unstable_` prefix. The catch: it differs from Jotai v3, and the minified size before gzip grows.
+- **One-letter keys with constants (not chosen).** As in Jotai v3, the smallest minified. The catch: a middleware imports a constant for each block that it touches, such as `unstable_KEY_CREATE_PROXY`, and a logged object shows `c` and the other letters.
+
+### The option's name
+
+`unstable_middleware` is the working name, and the maintainer asked for others. The option holds an array of `(blocks) => blocks` functions, so the name is plural or a mass noun.
+
+| Name                               | For                                                                                                                                                                                              | Against                                                                                                 |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
+| `unstable_enhancers` (recommended) | Jotai v3 has a block of the same shape, `enhanceBuildingBlocks`, `(buildingBlocks, store) => buildingBlocks`. Redux's store enhancer wraps the creation of a store. A plural noun suits an array | Less familiar to those who know only Zustand                                                            |
+| `unstable_middleware`              | The maintainer's first name for it. Zustand's middleware wraps a store creator                                                                                                                   | In Redux, a middleware wraps `dispatch`. A mass noun reads oddly for an array                           |
+| `unstable_plugins`                 | Familiar, and [#1177](https://github.com/pmndrs/valtio/discussions/1177) asks for a pluggable architecture                                                                                       | valtio-plugin's plugins are objects of hooks built on top of this, so a plugin would be made of plugins |
+| `unstable_extensions`              | Neutral                                                                                                                                                                                          | Doesn't say that it wraps                                                                               |
+| `unstable_wrappers`                | Says what it does                                                                                                                                                                                | Generic                                                                                                 |
+
+Avoided: `hooks`, which are React's; `decorators`, which are JavaScript's; `interceptors`, which are callbacks before and after an operation, as in axios and valtio-plugin's `beforeChange`; `traps`, which are only the handler's; and `blocks`, since the array holds functions over the blocks, not the blocks.
 
 ### Which functions take the option
 
