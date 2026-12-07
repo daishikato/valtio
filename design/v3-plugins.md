@@ -159,7 +159,7 @@ Cons:
 
 Pros:
 
-- Every proxy created while it is registered gets it, including those of `proxyMap`, `proxySet`, `unstable_deepProxy` and libraries, with no option anywhere. A new child of an earlier proxy is the exception: it inherits from its parent.
+- Every proxy created while it is registered gets it, including those of `proxyMap`, `proxySet`, `unstable_deepProxy` and libraries, with no option anywhere. A new plain child of an earlier proxy is the exception: it inherits from its parent.
 - valtio-reactive, valtio-observe and valtio-plugin register once, where they replace functions today, and valtio-kit's debug mode can replace its source patch.
 - An app-wide concern, such as logging, devtools or read tracking, is one line.
 - The plugin system is one `unstable_` function. No stable signature changes.
@@ -169,7 +169,7 @@ Cons:
 
 - What `proxy()` does depends on what was imported and registered before, and in which order. That is closest to v2's approach: a change that applies everywhere, though composed and removable rather than replaced.
 - A middleware reaches every library's internal state, and the middlewares of two libraries wrap each other without either one choosing the order. The one registered last runs first.
-- State created before the registration, such as an exported `proxy()` in a module that is imported first, doesn't get it, and neither do objects assigned into that state later. `unregister` changes only later proxies, so those created meanwhile, and objects assigned into them later, keep it.
+- State created before the registration, such as an exported `proxy()` in a module that is imported first, doesn't get it, and neither do plain objects assigned into that state later. `unregister` changes only later proxies, so those created meanwhile, and plain objects assigned into them later, keep it. An existing proxy assigned in keeps its own blocks either way.
 - Tests, and requests on one server, share the registration. Tests unregister in teardown.
 - Each middleware is called for each proxy created, also for one that it leaves alone.
 
