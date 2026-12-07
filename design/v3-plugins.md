@@ -1,6 +1,6 @@
 # Valtio v3 Plugins — Design Proposal
 
-**Status: collecting ideas.** The [maintainer's requirements](#the-maintainers-requirements) are recorded, and [twelve ideas](#ideas) are listed for the maintainer to choose from. Nothing is implemented, and no implementation PR is open. The first draft was written before the requirements were asked for. It is now [idea 6](#idea-6-in-detail-the-first-draft), and its questions are on hold. This document replaces `unstable_replaceInternalFunction`, as [discussion #1177](https://github.com/pmndrs/valtio/discussions/1177) asks, and reconsiders `unstable_getInternalStates`. It follows the [O(1) subscription design](https://github.com/daishikato/valtio/blob/v3-o1-subscription-wip/design/v3-o1-subscription.md), which kept both functions as they were and left this work to a follow-up (its question 7).
+**Status: collecting ideas.** The [maintainer's requirements](#the-maintainers-requirements) are recorded, and [thirteen ideas](#ideas) are listed for the maintainer to choose from. Nothing is implemented, and no implementation PR is open. The first draft was written before the requirements were asked for. It is now [idea 6](#idea-6-in-detail-the-first-draft), and its questions are on hold. This document replaces `unstable_replaceInternalFunction`, as [discussion #1177](https://github.com/pmndrs/valtio/discussions/1177) asks, and reconsiders `unstable_getInternalStates`. It follows the [O(1) subscription design](https://github.com/daishikato/valtio/blob/v3-o1-subscription-wip/design/v3-o1-subscription.md), which kept both functions as they were and left this work to a follow-up (its question 7).
 
 **How to read it.** Start with the [design policy](#design-policy), the [requirements](#the-maintainers-requirements) and the table in [Ideas](#ideas). [Today](#today) shows who uses the two functions and what goes wrong with them. Each idea has its own section after the table. Idea 6's detail and the appendix hold the evidence that the ideas rely on.
 
@@ -77,22 +77,25 @@ All four need a new release for v3 anyway. valtio-reactive and valtio-observe im
 
 Every idea removes `unstable_replaceInternalFunction`. Unless an idea says otherwise, `unstable_getInternalStates` goes too, as in the [first draft](#unstable_getinternalstates), and libraries use `isProxyObject` and `unstable_isRef` instead. In the table, "Reaches" says which proxies a plugin applies to, "Can" says whether it only observes or can also change or skip an operation, and "In Valtio" says what Valtio adds for it.
 
-| #   | Idea                                                                                     | Reaches                                                        | Can     | In Valtio                                | Closest to           |
-| --- | ---------------------------------------------------------------------------------------- | -------------------------------------------------------------- | ------- | ---------------------------------------- | -------------------- |
-| 1   | [A middleware argument](#1-a-middleware-argument): `proxy(obj, middleware)`              | proxies made with it, and objects assigned under them          | change  | a function passed down to child proxies  | Zustand              |
-| 2   | [Custom `proxy` functions](#2-custom-proxy-functions): `unstable_createProxy(mw)`        | proxies made by that function, and objects assigned under them | change  | a function passed down to child proxies  | Zustand              |
-| 3   | [Building blocks](#3-building-blocks): `unstable_buildProxy(blocks)`                     | proxies made by the built function                             | change  | its internals as named, versioned blocks | Jotai                |
-| 4   | [Separate instances](#4-separate-instances): `unstable_createValtio()`                   | proxies of that instance                                       | change  | registries for each instance             | Jotai's stores       |
-| 5   | [Middleware on the object](#5-middleware-on-the-object): a symbol key                    | objects that carry the key, or whose class does                | change  | one symbol                               | Zustand, per type    |
-| 6   | [Global trap plugins](#6-global-trap-plugins-the-first-draft): `unstable_addPlugin()`    | every proxy created while the plugin is added                  | change  | a registry                               | neither              |
-| 7   | [Global observers](#7-global-observers): `unstable_observe()`                            | every proxy                                                    | observe | read traps installed while observed      | a primitive          |
-| 8   | [Read tracking](#8-read-tracking): `unstable_trackReads(fn)`                             | every proxy, while `fn` runs                                   | observe | read traps installed while tracking      | a primitive          |
-| 9   | [Valtio's parts for your own Proxy](#9-valtios-parts-for-your-own-proxy)                 | proxies that the library builds                                | change  | `proxy()` split into two exported steps  | Jotai, a primitive   |
-| 10  | [An outer layer](#10-an-outer-layer-with-no-code-in-valtio), with no code in Valtio      | reads and writes made through the library's objects            | change  | nothing                                  | Zustand: no code     |
-| 11  | [An under layer](#11-an-under-layer-with-no-code-in-valtio), with no code in Valtio      | objects that the library wraps                                 | observe | nothing                                  | Zustand: no code     |
-| 12  | [Middleware on an existing proxy](#12-middleware-on-an-existing-proxy): `unstable_use()` | that proxy, and objects assigned under it later                | change  | traps installed on that proxy's handler  | Zustand, at run time |
+A wrapper around `proxy` alone doesn't reach nested objects, because Valtio's `set` makes the proxy of an assigned object itself. So each idea passes something down to child proxies, works on every proxy, or adds no code to Valtio and asks the app to wrap nested objects.
 
-The ideas combine. For example, Valtio could export only the primitive of 9, and valtio-plugin could build 1, 2 or 12 on it, for the proxies that it makes. A plugin for every proxy, as in 6 or 7, needs Valtio's own code, since a library can only add traps to the proxies that it makes. Valtio could export 8 next to 9, since read tracking of all state is what valtio-reactive needs.
+| #   | Idea                                                                                     | Reaches                                                              | Can            | In Valtio                                                                  | Closest to           |
+| --- | ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------- | -------------- | -------------------------------------------------------------------------- | -------------------- |
+| 1   | [A middleware argument](#1-a-middleware-argument): `proxy(obj, middleware)`              | proxies made with it, and plain objects assigned under them          | change         | a function passed down to child proxies                                    | Zustand              |
+| 2   | [Custom `proxy` functions](#2-custom-proxy-functions): `unstable_createProxy(mw)`        | proxies made by that function, and plain objects assigned under them | change         | a function passed down to child proxies                                    | Zustand              |
+| 3   | [Building blocks](#3-building-blocks): `unstable_buildProxy(blocks)`                     | proxies made by the built function                                   | change         | its internals as named, versioned blocks                                   | Jotai                |
+| 4   | [Separate instances](#4-separate-instances): `unstable_createValtio()`                   | proxies of that instance                                             | change         | registries for each instance                                               | Jotai's stores       |
+| 5   | [Middleware on the object](#5-middleware-on-the-object): a symbol key                    | objects that carry the key, or whose class does                      | change         | one symbol, and a lookup in `proxy()`                                      | Zustand, per type    |
+| 6   | [Global trap plugins](#6-global-trap-plugins-the-first-draft): `unstable_addPlugin()`    | every proxy created while the plugin is added                        | change         | a registry                                                                 | neither              |
+| 7   | [Global observers](#7-global-observers): `unstable_observe()`                            | every proxy                                                          | observe        | a listener list in each trap, and read traps on a shared handler prototype | a primitive          |
+| 8   | [Read tracking](#8-read-tracking): `unstable_trackReads(fn)`                             | every proxy, while `fn` runs                                         | observe reads  | read traps on a shared handler prototype                                   | a primitive          |
+| 9   | [Valtio's parts for your own Proxy](#9-valtios-parts-for-your-own-proxy)                 | proxies that the library builds                                      | change         | `proxy()` split into two exported steps                                    | Jotai, a primitive   |
+| 10  | [An outer layer](#10-an-outer-layer-with-no-code-in-valtio), with no code in Valtio      | reads and writes made through the library's objects                  | change         | nothing                                                                    | Zustand: no code     |
+| 11  | [An under layer](#11-an-under-layer-with-no-code-in-valtio), with no code in Valtio      | objects that the library wraps                                       | observe writes | nothing                                                                    | Zustand: no code     |
+| 12  | [Middleware on an existing proxy](#12-middleware-on-an-existing-proxy): `unstable_use()` | that proxy, and plain objects assigned under it later                | change         | each proxy's handler and middleware kept in its state                      | Zustand, at run time |
+| 13  | [A global write listener](#13-a-global-write-listener): `unstable_onWrite()`             | every proxy                                                          | observe writes | a listener list where a write notifies                                     | a primitive          |
+
+The ideas combine. For example, Valtio could export only the primitive of 9, and valtio-plugin could build 1, 2 or 12 on it, for the proxies that it makes. A plugin for every proxy, as in 6 or 7, needs Valtio's own code, since a library can only add traps to the proxies that it makes. Valtio could export 8 next to 9, since read tracking of all state is what valtio-reactive needs, and 13 for libraries that only log writes.
 
 ### 1. A middleware argument
 
@@ -135,7 +138,8 @@ const myProxy = unstable_buildProxyRev1({
 
 - As in Jotai, Valtio exposes its building blocks by name: the registries, `canProxy`, `createHandler`, `createSnapshot`, `objectIs` and so on. A built `proxy`, or `snapshot`, uses the blocks that it is given. The global functions never change.
 - Built proxies share the registries, so `snapshot`, `subscribe`, `useSnapshot` and the utils work with them.
-- A block's signature changes only under a new revision name, as with Jotai's `Rev1`, so a library built on one revision breaks when it imports, not while it runs.
+- A block's signature changes only under a new revision name, as Jotai's do: its current exports are `INTERNAL_getBuildingBlocksRev4` and `INTERNAL_buildStoreRev4`, and an old revision is removed, so a library built on it breaks when it imports, not while it runs.
+- A custom block runs only inside the built function. The global `snapshot` and `useSnapshot` keep using Valtio's own `createSnapshot`, and a custom `canProxy` or `set` reaches child proxies only if the built `set` makes them with the built function.
 - The catch: the blocks are Valtio's internals, so the surface is large and each revision is a public API. It is v2's exposure, made stable by versioning, without the replacement.
 
 ### 4. Separate instances
@@ -147,7 +151,7 @@ valtio.subscribe(state, callback)
 ```
 
 - Each instance has its own registries and its own `proxy`, `snapshot`, `subscribe`, `batch` and `ref`, like a Jotai store. Valtio's exports are one instance.
-- The catch: `useSnapshot` and the utils would have to find the instance of each proxy, and proxies of two instances couldn't nest. It is the most code, for an isolation that nothing in [Who uses them](#who-uses-them) asks for.
+- The catch: Valtio's own `snapshot` and `useSnapshot` find no state for another instance's proxy, so they would throw unless they found the instance of each proxy. A proxy of one instance assigned into another's isn't in that instance's registry, so it would be proxied again, and a write inside it wouldn't notify the new parent. It is the most code, for an isolation that nothing in [Who uses them](#who-uses-them) asks for. valtio-plugin's `createInstance` shares Valtio's registries.
 
 ### 5. Middleware on the object
 
@@ -160,7 +164,8 @@ class Todo {
 ```
 
 - When Valtio proxies an object, it reads this symbol key on the object or its prototype, and uses that middleware for the object's proxy. A class customizes the proxies of all its instances, and a plain object can carry its own.
-- Valtio exports one symbol and no function.
+- Valtio exports one symbol and no function, and `proxy()` looks the key up.
+- A nested plain object doesn't inherit the middleware of the object that it is assigned into.
 - The catch: customization is per type, which doesn't suit a plugin for all state, such as valtio-reactive. An own key is copied into snapshots, so the key belongs on a prototype.
 
 ### 6. Global trap plugins (the first draft)
@@ -185,19 +190,21 @@ const stop = unstable_observe({
 })
 ```
 
-- Valtio calls observers for every proxy, including those created before. Each handler's prototype is one object, which gets the read traps only while an observer is registered, so with none, a read costs what it does today ([appendix](#trap-cost)).
-- An observer can't change anything, so it can't break Valtio.
-- The catch: it covers valtio-reactive and valtio-observe, but valtio-plugin's veto and transforms have no replacement.
+- Valtio calls observers for every proxy, including those created before. In production, every handler's prototype is one shared object, which gets the read traps (`get`, `has`, `ownKeys` and `getOwnPropertyDescriptor`) only while an observer is registered. In development, Valtio's own `get` trap shadows the prototype's, so it calls the observers itself. `set` and `deleteProperty` are Valtio's own traps, so they call `onWrite` from inside and check the list even when it is empty.
+- With no observer, the shared prototype still costs about 1 ns per read through a proxy, about 9% ([appendix](#trap-cost)).
+- An observer can't change an operation, so it can't break Valtio's bookkeeping. One that writes to a proxy runs `set` again, and can loop.
+- The catch: `onRead(proxyObject, key)` is enough for valtio-reactive. `onWrite(proxyObject, key)` doesn't pass the previous value, which valtio-observe reports. valtio-plugin's veto and transforms have no replacement.
 
 ### 8. Read tracking
 
 ```js
 const [result, reads] = unstable_trackReads(() => compute())
-// for each proxy in reads: subscribe(p, rerun, { keys: [...reads.get(p)] })
+// reads: for each proxy, the keys read, and whether `in` or the key list was read
+// then: subscribe(p, rerun, { keys: [...keys], ownKeys: listed })
 ```
 
-- Finding what a function reads is the one thing that reactive libraries can't do with v3's public API. With the `keys` option of `subscribe`, which v3 has, they need nothing else.
-- Valtio installs the read traps, as in 7, only while a tracked function runs.
+- Reactive libraries can't do two things with v3's public API: find what a function reads, and change an operation on every proxy. This idea gives the first. With the `keys` and `ownKeys` options of `subscribe`, which v3 has, valtio-reactive needs nothing else.
+- The read traps are on the shared handler prototype, as in 7, only while a tracked function runs, and Valtio's development `get` records reads itself. The idle cost is that of 7.
 - The catch: it intercepts no write, so it covers valtio-reactive and the reads of valtio-observe, and nothing of valtio-plugin's.
 
 ### 9. Valtio's parts for your own Proxy
@@ -209,13 +216,15 @@ register(p) // initializes p; isProxyObject, snapshot and subscribe work with it
 ```
 
 - `proxy()` is these three steps. Valtio exports the first and the last, and the library owns the Proxy and its handler. `childProxy` is the function that makes the proxy of an assigned object.
+- `register` puts the proxy in the same registries as `proxy()`, so a later `proxy(obj)`, or an assignment of `obj` into any proxy, finds it rather than proxying `obj` again.
+- The library's handler is on the proxy before `register` initializes it, so it sees the initial writes. That is where it can stand in for `canProxy`.
 - Nothing is replaced, and the exposed surface is two functions rather than the internals. It is the primitive under 1, 2 and 12, which valtio-plugin could build on it.
 - The catch: a library that gets the steps wrong, such as by writing without calling Valtio's `set`, leaves Valtio's state wrong.
 
 ### 10. An outer layer, with no code in Valtio
 
 - The library wraps Valtio's proxy in its own Proxy, as `useProxy` does. It wraps nested values as they are read, and unwraps values that are written. It exports a `proxy`, a `snapshot` and a `subscribe` that unwrap. It works on v3 ([appendix](#layers-with-no-code-in-valtio)).
-- The catch: `isProxyObject` is false for the wrapper, so Valtio's functions need the inner proxy. Reads and writes made without the wrapper aren't seen. Each object has two proxies.
+- The catch: `isProxyObject` is false for the wrapper, so Valtio's functions need the inner proxy. The library keeps one wrapper for each inner proxy, or `state.nested === state.nested` is false; the check in the appendix didn't. Reads and writes made without the wrapper aren't seen. Each object has two proxies.
 
 ### 11. An under layer, with no code in Valtio
 
@@ -224,7 +233,7 @@ const state = proxy(observe({ count: 0, nested: observe({ n: 0 }) }))
 ```
 
 - The library's Proxy is the object that Valtio proxies. Valtio has no `get` trap in production, so reads go to it, and Valtio's `set` writes through it after its own bookkeeping. Reads, writes, notifications and snapshots work on v3 ([appendix](#layers-with-no-code-in-valtio)).
-- The catch: the app has to wrap an object that it assigns later. Valtio's own reads, such as its check for an unchanged value, reach the library too. Skipping a write there would leave Valtio's links and notifications wrong, so the library can only observe. Each object has two proxies.
+- The catch: the app has to wrap each nested object, in the initial state as the example does and in later assignments, or Valtio proxies it without the layer. Valtio's own reads, such as its check for an unchanged value, reach the library too. Skipping or changing a write there would leave Valtio's links and notifications wrong, so the library can only observe writes. A `get` can still return another value. Each object has two proxies.
 
 ### 12. Middleware on an existing proxy
 
@@ -232,13 +241,27 @@ const state = proxy(observe({ count: 0, nested: observe({ n: 0 }) }))
 const detach = unstable_use(state, logger)
 ```
 
-- A middleware, as in 1, is added to a proxy that already exists. Valtio installs its traps on that proxy's own handler, which JavaScript reads on each operation, so no other proxy pays for it. An object assigned under the proxy later gets it too, as in 1.
+- A middleware, as in 1, is added to a proxy that already exists. Valtio installs its traps on that proxy's own handler, which JavaScript reads on each operation, so no other proxy pays for it, and restores the saved traps on removal. Valtio keeps each proxy's handler and middleware in its state, which it doesn't today.
+- An object assigned under the proxy later gets the middleware because Valtio's `set` makes the child's proxy with the middleware that the parent has then. A middleware that wraps `set` alone can't change the `proxy(value)` call inside Valtio's `set`.
 - Unlike 1, 2 and 6, it works on state that already exists, and it can be removed.
-- The catch: the proxies already under it don't get it unless Valtio walks the subtree, and a proxy under two parents has one handler.
+- The catch: the proxies already under it don't get it unless Valtio walks the subtree, and a proxy under two parents has one handler, so it can't take two parents' middlewares.
+
+### 13. A global write listener
+
+```js
+const stop = unstable_onWrite((proxyObject, keys) => {
+  console.log(proxyObject, keys)
+})
+```
+
+- Every write that notifies already goes through one place in each proxy, with the keys that it changed. Valtio calls the listeners there, for every proxy, including those created before. Cursor's review suggested it.
+- Reads keep the path that they have today, and no handler gets a prototype, so with no listener, only a write checks an empty list.
+- It suits a library that logs or syncs writes, such as valtio-kit's debug mode, which patches Valtio's source for this today.
+- The catch: it observes writes only, with keys and not values, so it covers neither valtio-reactive's reads nor valtio-plugin's veto and transforms.
 
 ## Idea 6 in detail: the first draft
 
-This is the proposal of the first draft, kept as the detail of idea 6. Its open questions were what a plugin can do, which proxies it applies to, whether `canProxy` stays a hook, whether `unstable_getInternalStates` goes, and the name. They are on hold until an idea is chosen. Much of the contract, such as when a plugin starts and what `next` does, applies to the middleware ideas too.
+This is the proposal of the first draft, kept as the detail of idea 6. Its open questions were what a plugin can do, which proxies it applies to, whether `canProxy` stays a hook, whether `unstable_getInternalStates` goes, and the name. They are on hold until an idea is chosen. What `next` does applies to the middleware ideas too: only `set` and `deleteProperty` link and notify. When a plugin starts doesn't. In 1, 2, 5 and 9, the handler is chosen before `new Proxy`, so it sees the initial writes, which is where it can stand in for `canProxy`, unless Valtio installs it after them as idea 6 does.
 
 ```ts
 type Traps = Required<ProxyHandler<object>>
@@ -407,7 +430,7 @@ Node 22.23, 20 million reads of `obj.a`, nanoseconds per read, the second of two
 | proxy with its own `get` trap                         | 24.7 |
 | proxy with a `get` trap on the handler's prototype    | 24.3 |
 
-The first round gave 11.0, 11.7, 22.9 and 22.8. A `get` trap that the handler's prototype gets after the proxy is created is used for the next read, and deleting it restores the read without a trap.
+The first round gave 11.0, 11.7, 22.9 and 22.8. Measured again for the idle cost, in 8 rounds that alternate the order, each with a new proxy: today's handler had a median of 10.69 ns, and a handler whose prototype has no traps 11.64 ns. A `get` trap that the handler's prototype gets after the proxy is created is used for the next read, and deleting it restores the read without a trap.
 
 ### Layers with no code in Valtio
 
