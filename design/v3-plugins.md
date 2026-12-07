@@ -93,21 +93,23 @@ A middleware is attached to a proxy when the proxy is created, and Valtio keeps 
 const state = proxy({ count: 0 }, { unstable_middleware: logger })
 export const proxy = unstable_createProxy(logger) // or a library's own proxy
 
-// global, as in idea 6; the name is open
+// global, like idea 6 but read before `new Proxy`; the name is open
 const unregister = unstable_registerFoooo(logger)
 const state = proxy({ count: 0 }) // created with logger
 ```
 
-|                      | Per proxy                                                         | Global                                                                                              |
-| -------------------- | ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| Which proxies        | those created with it, and plain objects assigned under them      | every proxy created while it is registered, including those of `proxyMap`, `proxySet` and libraries |
-| Who chooses          | the code that creates the state                                   | any code that runs first, such as a library when it is imported                                     |
-| Two middlewares      | composed as functions, by the code that creates the state         | composed in the order of registration, for all state                                                |
-| State created before | doesn't get it                                                    | doesn't get it, and keeps it after `unregister` if created meanwhile                                |
-| Today's users        | each exports its own `proxy`, and apps create their state with it | each registers once, as each replaces functions today                                               |
-| In Valtio            | the middleware in each proxy's state, which `set` passes down     | a list that `proxy()` reads each time it creates a proxy                                            |
+|                                   | Per proxy                                                                                      | Global                                                                                                                                                       |
+| --------------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Which proxies                     | those created with it, and plain objects assigned under them                                   | every proxy created while it is registered, including those of `proxyMap`, `proxySet` and libraries                                                          |
+| When                              | chosen before `new Proxy`, so it sees the initial writes, where it can stand in for `canProxy` | the same: `proxy()` reads the list before `new Proxy`. Idea 6 installs its traps after the initial writes instead                                            |
+| Who chooses                       | the code that creates the state                                                                | any code that runs first, such as a library when it is imported                                                                                              |
+| Two middlewares                   | composed as functions, by the code that creates the state                                      | composed in the order of registration, for all state                                                                                                         |
+| State created before registration | —                                                                                              | doesn't get it                                                                                                                                               |
+| Removal                           | —                                                                                              | `unregister` changes only the proxies created after it. Those created meanwhile keep the middleware, at no cost, unlike idea 6, whose traps then call `next` |
+| Today's users                     | each exports its own `proxy`, and apps create their state with it                              | valtio-reactive, valtio-observe and valtio-plugin each register once, as each replaces functions today, and so would valtio-kit's debug mode                 |
+| In Valtio                         | the middleware in each proxy's state, which `set` passes down                                  | a list that `proxy()` reads each time it creates a proxy                                                                                                     |
 
-Global is recommended. All four libraries in [Who uses them](#who-uses-them) hook into every proxy today, and valtio-plugin narrows that to its instances itself. Also, a library can't reach the proxies that Valtio's own `proxy` creates, so it can't build global on per proxy. The reverse works: a global middleware is called each time a proxy is created, so it can leave a proxy alone. Per proxy is the more predictable one: the middleware shows where the state is created, and importing a library changes nothing else.
+Global is recommended. valtio-reactive, valtio-observe and valtio-plugin hook into every proxy today, and valtio-plugin narrows that to its instances itself. valtio-kit's `proxy` wraps one call, but its debug mode patches Valtio for every proxy. A library can't reach the proxies that Valtio's own `proxy` creates, so it can't build global on per proxy. The reverse works if a global middleware also gets the object, as `(handler, baseObject) => handler`: it can return the handler unchanged for a proxy that it leaves alone, which then costs nothing. Per proxy is the more predictable one: the middleware shows where the state is created, and importing a library changes nothing else.
 
 Valtio could have both on one mechanism, with global as the middleware that `proxy` uses when it is given none. That is two APIs to keep unstable, so this document proposes one.
 
@@ -289,14 +291,14 @@ const detach = unstable_use(state, logger)
 ### 13. A global write listener
 
 ```js
-const stop = unstable_onWrite((proxyObject, keys) => {
-  console.log(proxyObject, keys)
+const stop = unstable_onWrite((proxyObject, keys, keyListChanged) => {
+  console.log(proxyObject, keys, keyListChanged)
 })
 ```
 
 - Every write that notifies already goes through one place in each proxy, with the keys that it changed. Valtio calls the listeners there, for every proxy, including those created before. Cursor's review suggested it.
-- When: after the new value is stored and the version is bumped, so `snapshot()` in a listener has the write, and before subscribers' callbacks run. An assignment of the current value doesn't notify, so it isn't reported. The writes that initialize a proxy are, so a listener registered at import sees them.
-- `keys` are the keys whose values changed: with a shorter `length`, the removed indices too, and with an index past the end, `length`. A key that is added or deleted also changes the key list, which Valtio reports with an internal symbol today, so the listener gets that as a flag.
+- When: inside the write's delivery, after the version is bumped, so `snapshot()` in a listener has the write, and before subscribers' callbacks run. Valtio catches a listener's error and reports it as it reports a subscriber's, so the write is still delivered. An assignment of the current value doesn't notify, so it isn't reported. The writes that initialize a proxy are, so a listener registered at import sees them.
+- `keys` are the keys whose values changed: with a shorter `length`, the removed indices too, and with an index past the end, `length`. A key that is added or deleted also changes the key list, which Valtio reports with an internal symbol today, so the listener gets that as `keyListChanged`.
 - Reads keep the path that they have today, and no handler gets a prototype, so with no listener, only a write checks an empty list.
 - It suits a library that logs or syncs which keys changed.
 - The catch: it observes writes only, with keys and not values, so it covers neither valtio-reactive's reads nor valtio-plugin's veto and transforms. valtio-kit's debug log, which patches Valtio's source today, wants the operation and the previous value, which are gone by then. A listener that writes runs another notification, and can loop.
