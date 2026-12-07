@@ -111,7 +111,7 @@ const state = proxy({ count: 0 }, logger)
 ```
 
 - A middleware takes Valtio's handler and returns the handler to use, as Zustand's middleware wraps a store creator. Middlewares compose as functions: `proxy(obj, (h) => logger(validate(h)))`. Valtio's handler has no `get` in production, so a middleware falls back to `Reflect.get`.
-- An object assigned into the proxy gets a proxy with the same middleware. A value that is already a proxy keeps its own.
+- An object assigned into the proxy gets a proxy with the same middleware: Valtio's `set`, which the middleware calls as `handler.set`, makes it with `proxy(value, middleware)`, so the middleware doesn't. A value that is already a proxy keeps its own.
 - Valtio keeps no global state for it and replaces nothing.
 - The catch: only state made with the middleware has it. valtio-reactive tracks reads of any state today, so an app would create its state with valtio-reactive's middleware. The proxies that `proxyMap`, `proxySet` and `unstable_deepProxy` make don't get it unless they take it as an argument.
 
