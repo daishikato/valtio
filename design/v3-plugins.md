@@ -27,7 +27,7 @@ Simple and predictable. The implementation follows clear contracts, and the docs
 
 ## Questions for you
 
-1. **Per proxy or global.** A middleware is given to the proxies that it applies to, as in ideas 1 and 2, or registered for every proxy created afterward, as in idea 6 and `unstable_registerFoooo`. The [comparison](#per-proxy-or-global) recommends global, because all four libraries that use the old functions act on all state. The questions after this one, what a middleware gets and returns and its names, depend on it.
+1. **Per proxy or global.** A middleware is given to the proxies that it applies to, as in ideas 1 and 2, or registered with `unstable_registerFoooo` for every proxy created afterward, like idea 6 but read before `new Proxy`. The [comparison](#per-proxy-or-global) recommends global, because three of the four libraries that use the old functions hook into every proxy, and valtio-kit's debug mode does too. The questions after this one, what a middleware gets and returns and its names, depend on it.
 
 ### Decided
 
@@ -103,7 +103,7 @@ const state = proxy({ count: 0 }) // created with logger
 | Which proxies                     | those created with it, and plain objects assigned under them                                   | every proxy created while it is registered, including those of `proxyMap`, `proxySet` and libraries                                                          |
 | When                              | chosen before `new Proxy`, so it sees the initial writes, where it can stand in for `canProxy` | the same: `proxy()` reads the list before `new Proxy`. Idea 6 installs its traps after the initial writes instead                                            |
 | Who chooses                       | the code that creates the state                                                                | any code that runs first, such as a library when it is imported                                                                                              |
-| Two middlewares                   | composed as functions, by the code that creates the state                                      | composed in the order of registration, for all state                                                                                                         |
+| Two middlewares                   | composed as functions, by the code that creates the state                                      | composed in the order of registration, for all state: the one registered last wraps the others, so it runs first, as in idea 6                               |
 | State created before registration | —                                                                                              | doesn't get it                                                                                                                                               |
 | Removal                           | —                                                                                              | `unregister` changes only the proxies created after it. Those created meanwhile keep the middleware, at no cost, unlike idea 6, whose traps then call `next` |
 | Today's users                     | each exports its own `proxy`, and apps create their state with it                              | valtio-reactive, valtio-observe and valtio-plugin each register once, as each replaces functions today, and so would valtio-kit's debug mode                 |
@@ -297,7 +297,7 @@ const stop = unstable_onWrite((proxyObject, keys, keyListChanged) => {
 ```
 
 - Every write that notifies already goes through one place in each proxy, with the keys that it changed. Valtio calls the listeners there, for every proxy, including those created before. Cursor's review suggested it.
-- When: inside the write's delivery, after the version is bumped, so `snapshot()` in a listener has the write, and before subscribers' callbacks run. Valtio catches a listener's error and reports it as it reports a subscriber's, so the write is still delivered. An assignment of the current value doesn't notify, so it isn't reported. The writes that initialize a proxy are, so a listener registered at import sees them.
+- When: on each write that notifies, after the version is bumped, so `snapshot()` in a listener has the write, and before Valtio delivers it. Inside `batch()`, it still runs on each write, with that write's keys, and subscribers' callbacks wait until the batch ends. Valtio catches a listener's error and handles it as a subscriber's: outside `batch()` it is thrown in a microtask, and inside, `batch()` throws it with the others in its `AggregateError`. The write is delivered either way. An assignment of the current value doesn't notify, so it isn't reported. The writes that initialize a proxy are, so a listener registered at import sees them.
 - `keys` are the keys whose values changed: with a shorter `length`, the removed indices too, and with an index past the end, `length`. A key that is added or deleted also changes the key list, which Valtio reports with an internal symbol today, so the listener gets that as `keyListChanged`.
 - Reads keep the path that they have today, and no handler gets a prototype, so with no listener, only a write checks an empty list.
 - It suits a library that logs or syncs which keys changed.
