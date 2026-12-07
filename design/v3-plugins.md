@@ -85,13 +85,13 @@ All four need a new release for v3 anyway. valtio-reactive and valtio-observe im
 
 Per proxy or global is one of several choices. Each idea answers them in its own way:
 
-| Choice                                | Options                                                                                                                                                                                                                                          | Decided                                                              |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------- |
-| Scope: which proxies get a middleware | each proxy, and the plain objects assigned in it (1, 2); each type (5); every proxy created while a function runs, inherited the same way; every proxy created while it is registered (6); a proxy that already exists (12)                      | open: per proxy or global ([question 1](#questions-for-you))         |
-| Unit: what a middleware wraps         | the Proxy handler, `(handler) => handler`; Valtio's building blocks for that proxy, such as its handler, `canProxy` and its snapshot step, `(blocks) => blocks`; operations that Valtio names, such as `set` and `delete`, with Valtio's meaning | everything: the building blocks                                      |
-| Power: what a middleware can do       | change or skip an operation; only observe (7, 8, 13)                                                                                                                                                                                             | change, as in 1                                                      |
-| Composition                           | functions, composed by the code that creates the state; a list that Valtio orders                                                                                                                                                                | functions, which per proxy implies                                   |
-| Split                                 | how much is in Valtio, and how much in valtio-plugin                                                                                                                                                                                             | primitives in Valtio ([requirements](#the-maintainers-requirements)) |
+| Choice                                | Options                                                                                                                                                                                                                                             | Decided                                                              |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| Scope: which proxies get a middleware | each proxy, and the plain objects assigned in it (1, 2); each type (5); every proxy created while a function runs, inherited the same way; every proxy created while it is registered, inherited the same way (6); a proxy that already exists (12) | open: per proxy or global ([question 1](#questions-for-you))         |
+| Unit: what a middleware wraps         | the Proxy handler, `(handler) => handler`; Valtio's building blocks for that proxy, such as its handler, `canProxy` and its snapshot step, `(blocks) => blocks`; operations that Valtio names, such as `set` and `delete`, with Valtio's meaning    | everything: the building blocks                                      |
+| Power: what a middleware can do       | change or skip an operation; only observe (7, 8, 13)                                                                                                                                                                                                | change, as in 1                                                      |
+| Composition                           | functions, composed by the code that creates the state; a list that Valtio orders                                                                                                                                                                   | open: functions if per proxy, a list that Valtio orders if global    |
+| Split                                 | how much is in Valtio, and how much in valtio-plugin                                                                                                                                                                                                | primitives in Valtio ([requirements](#the-maintainers-requirements)) |
 
 - Scope during a call is a third way between per proxy and global: `unstable_withMiddleware(mw, () => unstable_deepProxy(obj))`. Each proxy created inside, by any function, gets the middleware, and objects assigned later inherit it from their parent. `proxyMap`, `proxySet` and `unstable_deepProxy` need no option. It is global only while the function runs, so importing a library changes nothing. The catch: it covers only the proxies created synchronously inside, not one created after an `await`.
 - The unit is decided: a middleware wraps every building block. A handler alone would already stand in for `canProxy`, since it sees the initial writes, but `snapshot()` never calls the handler, so a snapshot step needs a block of its own. A `(blocks) => blocks` middleware is a creator function, as in Zustand, over named building blocks, as in Jotai, for one proxy.
@@ -136,7 +136,7 @@ const unregister = unstable_registerFoooo((blocks, baseObject) => ({
 }))
 ```
 
-Either way, the middleware wraps every building block of a proxy. Valtio calls it when the proxy is created, before `new Proxy`, so it sees the initial writes, and the proxy keeps the blocks that it got. A plain object assigned later gets its proxy from the parent's blocks, so it inherits the middleware. Jotai has both forms: building blocks for a store that the app creates, and `INTERNAL_overrideCreateStore(fn)`, which wraps the creation of every store created after it.
+Either way, the middleware wraps every building block of a proxy. Valtio calls it once when the proxy is created, before `new Proxy`, and the proxy keeps the blocks that it returns. Those blocks, such as its `set` and `canProxy`, run for the initial writes. A plain object assigned later gets its proxy from the parent's blocks, which run the parent's middleware again for the child, so a proxy's subtree has its middleware. Under global, that is the list registered when the first proxy of the subtree was created: the registry isn't read again for a child. Jotai has both forms: building blocks for a store that the app creates, and `INTERNAL_overrideCreateStore(fn)`, which wraps the creation of every store created after it.
 
 **Per proxy**
 
@@ -150,7 +150,7 @@ Pros:
 
 Cons:
 
-- Only proxies created with the option get the middleware. Each function that creates proxies takes it: `proxyMap`, `proxySet`, `unstable_deepProxy`, the set operations of `proxySet`, and each library function that calls `proxy()` ([which functions take it](#which-functions-take-the-option)). A proxy created without it and then assigned into the state keeps its own blocks, without a warning.
+- Only proxies created with the option get the middleware. Each function that creates proxies takes it: `proxy`, `proxyMap`, `proxySet`, `unstable_deepProxy`, and each library function that calls `proxy()`, which has to forward it ([which functions take it](#which-functions-take-the-option)). The set operations of `proxySet` take the receiver's. A proxy created without it and then assigned into the state keeps its own blocks, without a warning.
 - valtio-reactive, valtio-observe and valtio-plugin act on all state today. Their users would create every proxy with the option, or with the library's own `proxy`.
 - An unstable option is in the signatures of the stable `proxy`, `proxyMap` and `proxySet`.
 - A library can't build global on it, since it can't reach the proxies that other code creates.
@@ -159,17 +159,17 @@ Cons:
 
 Pros:
 
-- Every proxy created while it is registered gets it, including those of `proxyMap`, `proxySet`, `unstable_deepProxy` and libraries, with no option anywhere.
+- Every proxy created while it is registered gets it, including those of `proxyMap`, `proxySet`, `unstable_deepProxy` and libraries, with no option anywhere. A new child of an earlier proxy is the exception: it inherits from its parent.
 - valtio-reactive, valtio-observe and valtio-plugin register once, where they replace functions today, and valtio-kit's debug mode can replace its source patch.
 - An app-wide concern, such as logging, devtools or read tracking, is one line.
 - The plugin system is one `unstable_` function. No stable signature changes.
-- A library can build per proxy on it. Because a middleware wraps everything, including the step that makes a child's proxy, valtio-plugin can apply a middleware to the proxies that it creates and to their children, and return the blocks unchanged for the rest, as its `createInstance` scopes its plugins today.
+- A library can build per proxy on it. Because a middleware wraps everything, including the step that makes a child's proxy, valtio-plugin can apply a middleware to the proxies that it creates and to their children, and return the blocks unchanged for the rest, as its `createInstance` scopes its plugins today. Its child step has to pass the instance on, such as by marking the child before Valtio creates it: the global middleware runs again for each child, and would give an unmarked one the unchanged blocks.
 
 Cons:
 
 - What `proxy()` does depends on what was imported and registered before, and in which order. That is closest to v2's approach: a change that applies everywhere, though composed and removable rather than replaced.
 - A middleware reaches every library's internal state, and the middlewares of two libraries wrap each other without either one choosing the order. The one registered last runs first.
-- State created before the registration, such as an exported `proxy()` in a module that is imported first, doesn't get it. `unregister` changes only later proxies, so those created meanwhile keep it.
+- State created before the registration, such as an exported `proxy()` in a module that is imported first, doesn't get it, and neither do objects assigned into that state later. `unregister` changes only later proxies, so those created meanwhile, and objects assigned into them later, keep it.
 - Tests, and requests on one server, share the registration. Tests unregister in teardown.
 - Each middleware is called for each proxy created, also for one that it leaves alone.
 
