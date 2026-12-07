@@ -2,7 +2,7 @@
 
 **Status: designing the middleware.** From the [thirteen ideas](#ideas), the maintainer chose idea 1 as their original idea: a middleware given to each proxy, `proxy(obj, { unstable_middleware: mw })`, which `proxyMap` and `proxySet` take too ([Attaching a middleware](#attaching-a-middleware)). It stays with the proxy, so `snapshot` and `useSnapshot` take none, and every name of the plugin system keeps the `unstable_` prefix. [Question 1](#questions-for-you) asks whether `unstable_deepProxy` takes the option as well. Nothing is implemented, and no implementation PR is open. This document replaces `unstable_replaceInternalFunction`, as [discussion #1177](https://github.com/pmndrs/valtio/discussions/1177) asks, and reconsiders `unstable_getInternalStates`. It follows the [O(1) subscription design](https://github.com/daishikato/valtio/blob/v3-o1-subscription-wip/design/v3-o1-subscription.md), which kept both functions as they were and left this work to a follow-up (its question 7).
 
-**How to read it.** Start with the [design policy](#design-policy), the [requirements](#the-maintainers-requirements) and [Attaching a middleware](#attaching-a-middleware). The table in [Ideas](#ideas) compares all thirteen ideas. [Today](#today) shows who uses the two functions and what goes wrong with them. Each idea has its own section after the table. Idea 6's detail and the appendix hold the evidence that the ideas rely on.
+**How to read it.** Start with the [design policy](#design-policy), the [requirements](#the-maintainers-requirements), [Design choices](#design-choices) and [Attaching a middleware](#attaching-a-middleware). The table in [Ideas](#ideas) compares all thirteen ideas. [Today](#today) shows who uses the two functions and what goes wrong with them. Each idea has its own section after the table. Idea 6's detail and the appendix hold the evidence that the ideas rely on.
 
 ## Design policy
 
@@ -78,6 +78,21 @@ All four need a new release for v3 anyway. valtio-reactive and valtio-observe im
 3. **`createSnapshot` covers only the top call.** Nested snapshots use the default directly, as in v2. So it counts `snapshot()` calls, which is how the tests use it, but it isn't a hook into each snapshot that Valtio creates.
 4. **`objectIs` has no user** outside Valtio's tests.
 5. **`unstable_getInternalStates` exposes mutable state.** Any code can change a registry and break Valtio. Valtio's own utils depend on it, so each internal change shows to every library that reads it. v3 already changed the entries of `proxyStateMap` and added three states.
+
+## Design choices
+
+Per proxy or global is one of several choices. Each idea answers them in its own way:
+
+| Choice                                | Options                                                                                                                                                                                                                                          | Decided                                                              |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------- |
+| Scope: which proxies get a middleware | each proxy, and the plain objects assigned in it (1, 2); each type (5); every proxy created while a function runs, inherited the same way; every proxy created while it is registered (6); a proxy that already exists (12)                      | each proxy                                                           |
+| Unit: what a middleware wraps         | the Proxy handler, `(handler) => handler`; Valtio's building blocks for that proxy, such as its handler, `canProxy` and its snapshot step, `(blocks) => blocks`; operations that Valtio names, such as `set` and `delete`, with Valtio's meaning | open                                                                 |
+| Power: what a middleware can do       | change or skip an operation; only observe (7, 8, 13)                                                                                                                                                                                             | change, as in 1                                                      |
+| Composition                           | functions, composed by the code that creates the state; a list that Valtio orders                                                                                                                                                                | functions, which per proxy implies                                   |
+| Split                                 | how much is in Valtio, and how much in valtio-plugin                                                                                                                                                                                             | primitives in Valtio ([requirements](#the-maintainers-requirements)) |
+
+- Scope during a call is a third way between per proxy and global: `unstable_withMiddleware(mw, () => unstable_deepProxy(obj))`. Each proxy created inside, by any function, gets the middleware, and objects assigned later inherit it from their parent. `proxyMap`, `proxySet` and `unstable_deepProxy` need no option. It is global only while the function runs, so importing a library changes nothing. The catch: it covers only the proxies created synchronously inside.
+- The unit is the open choice that matters most. It is the contract that every middleware depends on, and it decides whether `canProxy` and snapshots can be customized. A `(blocks) => blocks` middleware is a creator function, as in Zustand, over named building blocks, as in Jotai, for one proxy.
 
 ## Attaching a middleware
 
