@@ -974,7 +974,7 @@ Instead of each state, outside Valtio:
 
 - `unstable_replaceInternalFunction` is no longer exported in any idea, and `unstable_getInternalStates` isn't either: an enhancer gets the global state as its second argument. Neither is exported in the first draft. Importing either is a TypeScript error and fails when an ES module loads. With `require()`, the function is `undefined`, and calling it throws. Nothing fails silently.
 - The migration guide gets a section for each, with a table like those in [Removed functions](#removed-functions-in-the-first-draft).
-- `unstable_deepProxy`'s second argument becomes an options object, `{ isRef, unstable_enhancers }`. A function given there, as `isRef` today or v2's `getRefSet`, throws, naming the object. The migration guide's section on `isRef` shows `unstable_deepProxy(value, { isRef })`.
+- `unstable_deepProxy`'s second argument becomes an options object, `{ isRef, unstable_enhancers }`. A function given there, as `isRef` today or v2's `getRefSet`, throws, naming the object. The migration guide's section on `isRef`, which names both functions, gets the object in its samples, such as `unstable_deepProxy(value, { isRef })`.
 - In idea 6, as in v2, a plugin added after a proxy was created doesn't apply to it.
 
 ## Tests
@@ -989,10 +989,10 @@ For the first draft:
 
 Each step is its own PR into `v3`, reviewed and merged before the next one starts.
 
-| PR  | Scope                                                                                                                                                                                                                              | Needs | Notes                                                                                                       |
-| --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- | ----------------------------------------------------------------------------------------------------------- |
-| p1  | `unstable_getInternalStates` removed; the internals move to `src/vanilla/internals.ts`, and the utils and tests import them                                                                                                        | —     | Not opened. Needs no open question, so it comes first                                                       |
-| p2  | `unstable_enhancers` for `proxy`, `proxyMap` and `proxySet`, with the seventeen blocks, and an options object for `unstable_deepProxy`; `unstable_replaceInternalFunction` removed; the tests that count snapshots mock `snapshot` | p1    | Not opened. Waits for [question 1](#questions-for-you). Updates the Hacks docs page and the migration guide |
+| PR  | Scope                                                                                                                                                                                                                                                                         | Needs | Notes                                                                                                       |
+| --- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- | ----------------------------------------------------------------------------------------------------------- |
+| p1  | `unstable_getInternalStates` removed; the internals move to `src/vanilla/internals.ts`, and the utils and tests import them                                                                                                                                                   | —     | Not opened. Needs no open question, so it comes first                                                       |
+| p2  | `unstable_enhancers` for `proxy`, `proxyMap` and `proxySet`, with the seventeen blocks, and an options object for `unstable_deepProxy`, and for `deepClone` if question 1 says so; `unstable_replaceInternalFunction` removed; the tests that count snapshots mock `snapshot` | p1    | Not opened. Waits for [question 1](#questions-for-you). Updates the Hacks docs page and the migration guide |
 
 ## Out of scope
 
