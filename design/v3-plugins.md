@@ -573,7 +573,7 @@ Enhancers are given to each proxy, so each function that creates proxies takes t
 type Enhancer = (
   buildingBlocks: BuildingBlocks,
   globalState: GlobalState,
-) => BuildingBlocks // the list of building blocks is open
+) => BuildingBlocks // more building blocks may be added later
 type ProxyOption = { unstable_enhancers?: Enhancer[] }
 
 proxy(obj, { unstable_enhancers: [logger] })
