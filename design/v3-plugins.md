@@ -1032,7 +1032,7 @@ On `v3` at 151d71d, with Node 22's type stripping:
 
 ### Counting snapshots without a hook
 
-`vi.mock(import('valtio/vanilla'), ...)` that wraps `snapshot` counted the calls that `useSnapshot` makes on a write, in a test file on `v3` at 151d71d. `src/react.ts` imports `./vanilla.js`, which resolves to the same module as `valtio/vanilla`. The build test maps both to `dist`, where `dist/react.js` imports `./vanilla.js` too; p1 confirms that run.
+`vi.mock(import('valtio/vanilla'), ...)` that wraps `snapshot` counted the calls that `useSnapshot` makes on a write, in a test file on `v3` at 151d71d. `src/react.ts` imports `./vanilla.js`, which resolves to the same module as `valtio/vanilla`. The build test maps both to `dist`, where `dist/react.js` imports `./vanilla.js` too; p2, with the tests that count snapshots, confirms that run.
 
 ### References
 
