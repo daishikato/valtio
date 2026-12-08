@@ -57,6 +57,7 @@ Simple and predictable. The implementation follows clear contracts, and the docs
 - **`globalState`.** How about `globalStates` instead of `states`, for clarity? If `proxyState` holds several states, `globalState` makes sense.
 - **`Unstable_` for types.** Use the `Unstable_` prefix for types.
 - **The list is on the designer.** The list of building blocks looks fine, but names alone can't make the maintainer confident: it's on the designer.
+- **Options on `unstable_deepProxy`'s `obj`?** `unstable_deepProxy` takes `obj`, the return value of `proxy()`? Then the options could be attached to `obj`, with a `WeakMap` or a symbol.
 
 ## Questions for you
 
@@ -581,6 +582,13 @@ proxySet(values, { unstable_enhancers: [logger] })
 | `union`, `intersection`, `difference` and `symmetricDifference` of a `proxySet` | a new `proxySet`                                                                                                              | proposed: the new set gets the enhancer of the set that the method is called on, which Valtio finds in its state                                                                                    |
 | `unstable_deepProxy`                                                            | each nested proxy, `proxyMap` and `proxySet`, with its own call, children first, so the parent's `set` gets an existing proxy | proposed: a third argument, `unstable_deepProxy(obj, isRef, options)`, passed to each call. Without it, none of them gets the enhancer, and `proxy()` of the result only wraps it in a second proxy |
 | `deepClone`, `applyChanges`, `devtools`                                         | none of their own: `applyChanges` and `devtools` write through a proxy's `set`                                                | nothing to take                                                                                                                                                                                     |
+
+Ways for `unstable_deepProxy` to get the option, as the maintainer asked:
+
+- **A third argument (proposed).** `unstable_deepProxy(obj, isRef, options)`, as `proxy`, `proxyMap` and `proxySet` take it.
+- **Options attached to `obj` with a symbol.** `obj` is the data to copy, such as `{ myMap: new Map() }` in the docs, not a proxy, and the result is a new proxy. The caller would add a key that isn't data, and `unstable_deepProxy`, which copies own symbol keys, would have to skip it.
+- **Options attached to `obj` with a `WeakMap`.** A new function would register them, and its map would be global, the reach that per proxy keeps out for now. An object given to several calls gets one entry.
+- **The enhancers of a proxy given as `obj`.** No `WeakMap` or symbol is needed: its `ProxyState` holds its building blocks. But `unstable_deepProxy` copies its input, and the copy would get enhancers that the call doesn't name. Most inputs are plain data, which have none, such as the initial object of the [reset how-to](https://github.com/pmndrs/valtio/blob/v3/docs/how-tos/how-to-reset-state.mdx), which suggests `unstable_deepProxy` for a tree with a `proxyMap` or a `proxySet`. Written into a state made with enhancers, its copy keeps its own proxies, so the call needs the option.
 
 ### Per proxy or global
 
