@@ -263,6 +263,22 @@ Decided: `unstable_enhancers`. `unstable_middleware` was the working name, and t
 
 Avoided: `hooks`, which are React's; `decorators`, which are JavaScript's; `interceptors`, which are callbacks before and after an operation, as in axios and valtio-plugin's `beforeChange`; `traps`, which are only the handler's; and `blocks`, since the array holds functions over the blocks, not the blocks.
 
+### The blocks' name
+
+Open. The maintainer asked whether to call them "blocks", and for other ideas. No name at run time depends on it: the option is `unstable_enhancers`, and the keys are each block's own name. The name shows in the exported type, in the docs, and in the parameter name of examples, which a user can name freely.
+
+| Name                                             | For                                                                                                                           | Against                                                                                                                                                  |
+| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `blocks`, type `unstable_Blocks` (current)       | Short: `(blocks, internals) => blocks`, `blocks.notifyUpdate(blocks, state, keys)`                                            | A shortening of Jotai's term, so less recognizable on its own                                                                                            |
+| `buildingBlocks`, type `unstable_BuildingBlocks` | Jotai's own term, `buildingBlocks` and `INTERNAL_BuildingBlocks`, for the same design, so one concept across pmndrs libraries | Long in each call: `blocks.notifyUpdate` becomes `buildingBlocks.notifyUpdate(buildingBlocks, state, keys)`, unless examples name the parameter `blocks` |
+| `parts`                                          | Plain                                                                                                                         | Says nothing about being replaceable                                                                                                                     |
+| `core`                                           | The core that an enhancer wraps: `(core, internals) => core`                                                                  | Reads as one thing rather than a set of functions                                                                                                        |
+| `impl`                                           | The implementation that an enhancer replaces piece by piece                                                                   | An abbreviation                                                                                                                                          |
+| `primitives`                                     | The maintainer's "primitives in Valtio"                                                                                       | That phrase means what Valtio offers, as against valtio-plugin's DX; this would blur the two                                                             |
+| `ops`                                            | Operations                                                                                                                    | `handler` isn't one                                                                                                                                      |
+
+Recommended: `buildingBlocks`, with the type `unstable_BuildingBlocks`, since the design is Jotai's and costs nothing at run time; examples can still name the parameter `blocks`.
+
 ### The order of the array
 
 Decided: the first entry runs first. Valtio composes the enhancers when `proxy()` is called with the option. Each one wraps the blocks that it gets, so the one applied last is the outermost, and its wrappers run first when a block is called. Valtio applies the array with `reduceRight`, which gives the order of Redux's `compose` for `applyMiddleware`, where `compose(a, b)(x)` is `a(b(x))`. Redux 3.5 and 3.6 built it with `reduceRight`; Redux 3.7 and later build the same order with `reduce` over wrapper functions:
