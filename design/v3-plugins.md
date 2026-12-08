@@ -23,7 +23,7 @@ Simple and predictable. The implementation follows clear contracts, and the docs
 - **At least ten different ideas**, to choose from.
 - **A middleware stays with its proxy.** At first: `proxy(obj, middleware)` isn't nice, because the middleware would have to be passed everywhere, including to `snapshot` and `useSnapshot`, and a builder would be better, `const { proxy, snapshot } = unstable_createFoooo(middleware)`, though how to do it with `useSnapshot` was unclear. Then: that was a misunderstanding, as all that's needed is to attach the middleware to `proxy`, and `snapshot` and `useSnapshot` can access it anyway.
 - **A global registration might be an option**: `unstable_registerFoooo(middlewareOrSomething)`.
-- **Always unstable.** The plugin system is an always-unstable feature, as in Jotai and unlike Zustand, so using it keeps the `unstable_` prefix. This is almost a requirement.
+- **Always unstable.** The plugin system is an always-unstable feature, as in Jotai and unlike Zustand, so using it keeps the `unstable_` prefix. This is almost a requirement. Refined [below](#the-maintainers-requirements): exported names keep it, and names reached only through the option don't need it.
 - **The original idea is `proxy(obj, { unstable_middleware: mw })`.** `unstable_deepProxy` should be fine. `proxySet` and `proxyMap` might be troublesome, so they take `ProxyOption = { unstable_middleware }` too. This pick isn't final: per proxy and global are both still considered.
 - **A middleware wraps everything.** It should be like Zustand's middleware or Jotai's building blocks, and give 100% flexibility.
 - **`(blocks) => blocks` isn't certain.** It is obviously one good option, but not yet certain to be the right abstraction.
@@ -274,6 +274,7 @@ const blocks = unstable_enhancers.reduceRight(
 Proposed: eight blocks, the ones that Valtio uses for a proxy today, plus the creation of a proxy as a whole and the map in which the traps find each proxy's state. Each default calls the others through the final blocks.
 
 ```ts
+// exported as unstable_Blocks and unstable_InternalState, as Jotai exports AtomState as INTERNAL_AtomState
 type Blocks = {
   // what proxy() does for an object that has no proxy yet; returns the proxy, registered and initialized
   createProxy: (baseObject: object) => object
@@ -341,6 +342,7 @@ What the blocks don't cover, by design:
 Enhancers are given to each proxy, so each function that creates proxies takes the option or passes it on.
 
 ```ts
+// exported as unstable_Enhancer
 type Enhancer = (blocks: Blocks) => Blocks // the list of blocks is open
 type ProxyOption = { unstable_enhancers?: Enhancer[] }
 
