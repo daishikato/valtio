@@ -1,6 +1,6 @@
 # Valtio v3 Plugins — Design Proposal
 
-**Status: designing the blocks.** Decided: enhancers are given to each proxy as an array, `proxy(obj, { unstable_enhancers: [a, b] })`, and `proxyMap` and `proxySet` take the same option. There is no global enhancer for now; it can be added later. An enhancer wraps everything, like Zustand's middleware or Jotai's building blocks, and stays with its proxy, so `snapshot` and `useSnapshot` take none. Every name that Valtio exports for the plugin system, and the option, keeps the `unstable_` prefix; names reached only through the option, such as the blocks' keys, don't need it ([requirements](#the-maintainers-requirements)). An enhancer is [shape A](#the-shape-of-an-enhancer), `(buildingBlocks) => buildingBlocks`: it returns the full building blocks, which are an object, and the creation of a proxy is one of them. Its keys are full names, read directly. The option is named `unstable_enhancers`, and its first entry runs first: `[a, b]` is applied as `a(b(blocks))`. Every block is fully replaceable, so none depends on closure variables, and state shared by every proxy isn't a block: it reaches an enhancer as its second argument, `(buildingBlocks, internals) => buildingBlocks`, and `unstable_getInternalStates` goes. The blocks are named `buildingBlocks`, as in Jotai. [Question 1](#questions-for-you) is [the blocks without closures](#blocks-without-closures). Nothing is implemented, and no implementation PR is open. This document replaces `unstable_replaceInternalFunction`, as [discussion #1177](https://github.com/pmndrs/valtio/discussions/1177) asks, and reconsiders `unstable_getInternalStates`. It follows the [O(1) subscription design](https://github.com/daishikato/valtio/blob/v3-o1-subscription-wip/design/v3-o1-subscription.md), which kept both functions as they were and left this work to a follow-up (its question 7).
+**Status: designing the blocks.** Decided: enhancers are given to each proxy as an array, `proxy(obj, { unstable_enhancers: [a, b] })`, and `proxyMap` and `proxySet` take the same option. There is no global enhancer for now; it can be added later. An enhancer wraps everything, like Zustand's middleware or Jotai's building blocks, and stays with its proxy, so `snapshot` and `useSnapshot` take none. Every name that Valtio exports for the plugin system, and the option, keeps the `unstable_` prefix; names reached only through the option, such as the blocks' keys, don't need it ([requirements](#the-maintainers-requirements)). An enhancer is [shape A](#the-shape-of-an-enhancer), `(buildingBlocks) => buildingBlocks`: it returns the full building blocks, which are an object, and the creation of a proxy is one of them. Its keys are full names, read directly. The option is named `unstable_enhancers`, and its first entry runs first: `[a, b]` is applied as `a(b(blocks))`. Every block is fully replaceable, so none depends on closure variables, and state shared by every proxy isn't a block: it reaches an enhancer as its second argument, `(buildingBlocks, states) => buildingBlocks`, which holds only state and no functions, and `unstable_getInternalStates` goes. The blocks are named `buildingBlocks`, as in Jotai. [Question 1](#questions-for-you) is [the blocks without closures](#blocks-without-closures). Nothing is implemented, and no implementation PR is open. This document replaces `unstable_replaceInternalFunction`, as [discussion #1177](https://github.com/pmndrs/valtio/discussions/1177) asks, and reconsiders `unstable_getInternalStates`. It follows the [O(1) subscription design](https://github.com/daishikato/valtio/blob/v3-o1-subscription-wip/design/v3-o1-subscription.md), which kept both functions as they were and left this work to a follow-up (its question 7).
 
 **How to read it.** Start with the [design policy](#design-policy), the [requirements](#the-maintainers-requirements), [Design choices](#design-choices) and [Attaching an enhancer](#attaching-an-enhancer). The table in [Ideas](#ideas) compares all thirteen ideas. [Today](#today) shows who uses the two functions and what goes wrong with them. Each idea has its own section after the table. Idea 6's detail and the appendix hold the evidence that the ideas rely on.
 
@@ -53,10 +53,11 @@ Simple and predictable. The implementation follows clear contracts, and the docs
 - **Global state isn't a block.** Some global state can't be replaceable, so it shouldn't be a building block. An enhancer might still need access to it.
 - **Global state as an enhancer's argument, not `unstable_getInternalStates`.** `unstable_getInternalStates` misguides users that they can use it without using enhancers. `(blocks, internals) => blocks` or `(internals, blocks) => blocks` is better.
 - **`buildingBlocks`.** Let's do `buildingBlocks`; it's minifiable anyway.
+- **`states`, with no functions.** Could `internals` be `states`? It shouldn't include functions.
 
 ## Questions for you
 
-1. **The blocks without closures.** [Proposed](#blocks-without-closures): sixteen blocks, each function getting the blocks as its first argument, and each proxy's state as data. Is the list right?
+1. **The blocks without closures.** [Proposed](#blocks-without-closures): seventeen blocks, each function getting the building blocks as its first argument, each proxy's state as data, and the global state as `states`, with no functions. Is the list right?
 
 The question after these is whether `unstable_deepProxy` takes the option.
 
@@ -73,11 +74,11 @@ The question after these is whether `unstable_deepProxy` takes the option.
 - Enhancers are passed as an array, such as `{ unstable_enhancers: [logger, validate] }`. The [first entry runs first](#the-order-of-the-array): `[a, b]` is applied as `a(b(blocks))`, with `reduceRight`, the order of Redux's `compose` for `applyMiddleware`.
 - The proxies of a `proxy()` call share one `handler`. The enhancers run once for the call, and the traps find each proxy's state from their `target` in the global map rather than from closures ([blocks without closures](#blocks-without-closures)).
 - Every block is fully replaceable: none depends on closure variables, as in Jotai. State that every proxy shares, whichever call made it, can't be replaced for some proxies, so it isn't a block ([blocks without closures](#blocks-without-closures)).
-- The global state reaches an enhancer as its second argument, `(buildingBlocks, internals) => buildingBlocks`, and `unstable_getInternalStates` is removed, since it would suggest that the state is for use without enhancers. The blocks come first, as in Jotai's `(buildingBlocks, store) => buildingBlocks`, so an enhancer that doesn't need the global state stays `(buildingBlocks) => buildingBlocks`, as shape A was decided.
+- The global state reaches an enhancer as its second argument, `(buildingBlocks, states) => buildingBlocks`, and `unstable_getInternalStates` is removed, since it would suggest that the state is for use without enhancers. The blocks come first, as in Jotai's `(buildingBlocks, store) => buildingBlocks`, so an enhancer that doesn't need the global state stays `(buildingBlocks) => buildingBlocks`, as shape A was decided. `states` holds only state, and no functions: a function is a block, or Valtio's own.
 - The blocks are named [`buildingBlocks`](#the-blocks-name), with the type `unstable_BuildingBlocks`, as in Jotai. A name for a parameter or a variable minifies anyway.
 - Superseded by the decision that every block is fully replaceable: the map in which the traps find each proxy's state was to be a block, `internalStates`, as the maintainer suggested. Its entries are the five callbacks that `createHandler` takes today, named, and a change to one breaks an enhancer that calls it ([what goes wrong](#what-goes-wrong) #1), as Jotai accepts for its `AtomState`.
 - An enhancer is [attached to proxies](#attaching-an-enhancer) and stays with each one. `snapshot`, `useSnapshot`, `useProxy` and the utils take no enhancer: they find it from the proxy, so neither a builder for hooks in `valtio/react` nor an option on `useSnapshot` is needed. The maintainer first preferred a builder to idea 1 because of these functions, and then withdrew that reason.
-- Every name that Valtio exports for the plugin system keeps the `unstable_` prefix, always, as Jotai's building blocks keep `INTERNAL_`: the types are `unstable_BuildingBlocks`, `unstable_Enhancer`, `unstable_Internals` and `unstable_ProxyState`, which replaces `unstable_InternalState`. An enhancer given to `proxy` itself needs such a name, as in `proxy(obj, { unstable_enhancers })`, since `proxy` is stable. Names reached only through `unstable_enhancers`, such as the blocks' keys and the fields of a proxy's state, don't need the prefix.
+- Every name that Valtio exports for the plugin system keeps the `unstable_` prefix, always, as Jotai's building blocks keep `INTERNAL_`: the types are `unstable_BuildingBlocks`, `unstable_Enhancer`, `unstable_States` and `unstable_ProxyState`, which replaces `unstable_InternalState`. An enhancer given to `proxy` itself needs such a name, as in `proxy(obj, { unstable_enhancers })`, since `proxy` is stable. Names reached only through `unstable_enhancers`, such as the blocks' keys and the fields of a proxy's state, don't need the prefix.
 - No change to v2.
 - This document is the design of record. Its PR holds only this document, and each step lands as its own PR into `v3`.
 
@@ -238,7 +239,7 @@ Measured on Jotai 3.1.0's `dist/vanilla/internals.js`, which has 30 keys, set in
 | full names, through constants                      | 9,103 (+399)    | 3,608 (+54) |
 | full names, read directly, `blocks.readAtomState`  | 10,468 (+1,764) | 3,571 (+17) |
 
-A minifier doesn't shorten property names, so full names read directly add about 20% minified. Gzip compresses the repeated names, so the cost after gzip is 17 bytes, 0.5%. Valtio would have sixteen blocks, about half of Jotai's 30, so its cost would be smaller.
+A minifier doesn't shorten property names, so full names read directly add about 20% minified. Gzip compresses the repeated names, so the cost after gzip is 17 bytes, 0.5%. Valtio would have seventeen blocks, about half of Jotai's 30, so its cost would be smaller.
 
 Full names through constants and full names read directly don't minify to the same code. A minifier puts a constant's value in place of the constant only where that is shorter. Terser does it for a one-letter key, writing `o.r` for `o[KEY_readAtomState]`, but keeps a full name in one variable and reads it as `o[t]`. That is smaller minified and, in these measurements, larger gzipped. It holds with the key exports left out, as in an app that doesn't import them:
 
@@ -287,7 +288,7 @@ Decided: the first entry runs first. Valtio composes the enhancers when `proxy()
 
 ```js
 const buildingBlocks = unstable_enhancers.reduceRight(
-  (buildingBlocks, enhance) => enhance(buildingBlocks, internals),
+  (buildingBlocks, enhance) => enhance(buildingBlocks, states),
   defaultBuildingBlocks,
 )
 ```
@@ -366,9 +367,9 @@ Decided: every block is fully replaceable, so none depends on closure variables.
 
 Proposed, following Jotai:
 
-- **Each block that is a function gets the blocks as its first argument**, as Jotai's do: `buildingBlocks.notifyUpdate(buildingBlocks, state, keys)`. The defaults are functions of the module, with no closures. `proxy()` without the option uses the default blocks as they are and composes nothing.
+- **Each block that is a function gets the blocks as its first argument**, as Jotai's do: `buildingBlocks.notifyUpdate(buildingBlocks, proxyState, keys)`. The defaults are functions of the module, with no closures. `proxy()` without the option uses the default blocks as they are and composes nothing.
 - **Each proxy's state is data**, a `ProxyState`, as Jotai's `AtomState` is. `createProxy` creates it, and each block that works on a proxy gets it, so a replacement can read and change all of it. It holds the blocks that the proxy was made with. So a version that reaches a parent made by another call runs that parent's own blocks, and the traps, `subscribe` and `snapshot`, which start with no blocks, find them.
-- **Global state isn't a block.** Some state is shared by every proxy, whichever call made it, so it can't be replaced for some proxies only: the maps from a proxy and from its object to its state, `ref()`'s marks, the version counter, the batch state, the proxies held while they have listeners, the ids that brand snapshots, and, in development, the state of the warnings for getters. The key under which own-keys listeners are kept is a constant of the module, which a replacement trap notifies under. `proxy()`, `subscribe`, `snapshot`, `batch`, `ref`, `isProxyObject` and the traps read it with no blocks, as Jotai's `getBuildingBlocks` reads `buildingBlockMap`. It reaches an enhancer as its second argument, `internals`, and no function exports it. `internals` gives the batch state as `batchAsWrite`, which keeps the depth, the delivering flag and the pending subscriptions inside. It leaves out the development state of the warnings for getters, so a replacement `createSnapshot` or `handler` doesn't warn about getters. A block that an enhancer returns reaches `internals` from the enhancer's scope: it is the same object for every proxy and isn't replaceable, so that closure hides nothing.
+- **Global state isn't a block.** Some state is shared by every proxy, whichever call made it, so it can't be replaced for some proxies only: the maps from a proxy and from its object to its state, `ref()`'s marks, the version counter, the batch state, the proxies held while they have listeners, the ids that brand snapshots, and, in development, the state of the warnings for getters. The key under which own-keys listeners are kept is a constant of the module, which a replacement trap notifies under. `proxy()`, `subscribe`, `snapshot`, `batch`, `ref`, `isProxyObject` and the traps read it with no blocks, as Jotai's `getBuildingBlocks` reads `buildingBlockMap`. It reaches an enhancer as its second argument, `states`, and no function exports it. `states` holds only state, and no functions: the batch state is data, and the delivery that runs it is a block, `flushSubscriptions`, as Jotai's `flushCallbacks` is; an object's id is in `objectIds`, where a replacement looks it up or adds it. It leaves out the development state of the warnings for getters, so a replacement `createSnapshot` or `handler` doesn't warn about getters. A block that an enhancer returns reaches `states` from the enhancer's scope: it is the same object for every proxy and isn't replaceable, so that closure hides nothing.
 - **`internalStates` is superseded.** The map in which the traps find each proxy's state is global, since `proxy()` and the traps read it before they have any blocks. Each entry is a `ProxyState`, whose fields every block can read and change, rather than five callbacks.
 
 ```ts
@@ -393,18 +394,24 @@ type ProxyState = {
   snapshot?: readonly [version: number, snap: object] // replaces snapCache
 }
 
-// exported as unstable_Internals: what an enhancer gets as its second argument
-type Internals = {
+// exported as unstable_States: what an enhancer gets as its second argument
+type States = {
   proxyStates: WeakMap<object, ProxyState> // by proxy: subscribe, snapshot and isProxyObject start here
   targetStates: WeakMap<object, ProxyState> // by object: proxy() and the traps start here
   refSet: WeakSet<object> // ref()'s marks
   versionHolder: [number] // the version counter
+  batch: {
+    depth: number // how many batch() calls and writes are running
+    delivering: boolean // whether subscriptions are being run
+    pending: Set<Subscription> // the subscriptions to run
+  }
   subscribedProxies: Set<object> // the proxies held while they have listeners
-  batchAsWrite: <T>(fn: () => T) => T // groups writes as batch() does, and delivers when the outermost ends
-  getObjectId: (object: object) => symbol // the id that brands a snapshot of the object
-  snapshotBrand: symbol
-  ownKeysKey: symbol // the key under which own-keys listeners are kept
+  objectIds: WeakMap<object, symbol> // the id that brands a snapshot of the object
+  snapshotBrand: symbol // a constant: the key of a snapshot's brand
+  ownKeysKey: symbol // a constant: the key under which own-keys listeners are kept
 }
+
+type Subscription = { callback: () => void; active: boolean }
 
 // exported as unstable_BuildingBlocks
 type BuildingBlocks = {
@@ -414,56 +421,63 @@ type BuildingBlocks = {
     target: object,
     handler: ProxyHandler<object>,
   ) => object
-  initializeProxy: (buildingBlocks: BuildingBlocks, state: ProxyState) => void
+  initializeProxy: (
+    buildingBlocks: BuildingBlocks,
+    proxyState: ProxyState,
+  ) => void
   handler: ProxyHandler<object>
   canProxy: (buildingBlocks: BuildingBlocks, value: unknown) => boolean
   objectIs: (buildingBlocks: BuildingBlocks, a: unknown, b: unknown) => boolean
   proxyChild: (
     buildingBlocks: BuildingBlocks,
-    state: ProxyState,
+    proxyState: ProxyState,
     value: unknown,
   ) => unknown
   addChild: (
     buildingBlocks: BuildingBlocks,
-    state: ProxyState,
+    proxyState: ProxyState,
     key: string | symbol,
     value: unknown,
   ) => void
   removeChild: (
     buildingBlocks: BuildingBlocks,
-    state: ProxyState,
+    proxyState: ProxyState,
     key: string | symbol,
   ) => void
   findRemovedIndices: (
     buildingBlocks: BuildingBlocks,
-    state: ProxyState,
+    proxyState: ProxyState,
     newLength: number,
   ) => readonly string[]
   notifyUpdate: (
     buildingBlocks: BuildingBlocks,
-    state: ProxyState,
+    proxyState: ProxyState,
     keys: readonly (string | symbol)[],
   ) => void
   pushVersion: (
     buildingBlocks: BuildingBlocks,
-    state: ProxyState,
+    proxyState: ProxyState,
     version: number,
   ) => void
   visit: (
     buildingBlocks: BuildingBlocks,
-    state: ProxyState,
+    proxyState: ProxyState,
     version: number,
   ) => Set<ParentLink> | undefined
-  ensureVersion: (buildingBlocks: BuildingBlocks, state: ProxyState) => number
+  flushSubscriptions: (buildingBlocks: BuildingBlocks) => readonly unknown[]
+  ensureVersion: (
+    buildingBlocks: BuildingBlocks,
+    proxyState: ProxyState,
+  ) => number
   addListener: (
     buildingBlocks: BuildingBlocks,
-    state: ProxyState,
+    proxyState: ProxyState,
     listener: () => void,
     keys?: readonly (string | symbol)[],
   ) => () => void
   createSnapshot: (
     buildingBlocks: BuildingBlocks,
-    state: ProxyState,
+    proxyState: ProxyState,
     version: number,
   ) => object
 }
@@ -481,15 +495,16 @@ type BuildingBlocks = {
 | `addChild`, `removeChild` | keep the proxy's children, and link a child to the proxy once the proxy's version is needed                                                                                                                                                                                |
 | `findRemovedIndices`      | the own indices that a shorter `length` removes                                                                                                                                                                                                                            |
 | `notifyUpdate`            | runs the key listeners, and calls `pushVersion` with a new version                                                                                                                                                                                                         |
-| `pushVersion`             | gives the version to the proxy and to each linked ancestor, nearest first, each through its own blocks' `visit`, then delivers to subscribers                                                                                                                              |
+| `pushVersion`             | gives the version to the proxy and to each linked ancestor, nearest first, each through its own blocks' `visit`, inside a batch of its own; then calls `flushSubscriptions` and reports the errors in a microtask, as a write does                                         |
 | `visit`                   | sets a proxy's version and runs its listeners; returns its parent links, or nothing if it had the version                                                                                                                                                                  |
+| `flushSubscriptions`      | when no batch and no delivery is running, runs the pending subscriptions in rounds, and returns the errors that they threw. `batch()`, which has no blocks, uses the default and throws the errors                                                                         |
 | `ensureVersion`           | links the subtree the first time, drops dead parent links, and returns the version                                                                                                                                                                                         |
 | `addListener`             | adds a listener for the subtree or for keys, and holds the proxy while it has listeners; returns the removal                                                                                                                                                               |
 | `createSnapshot`          | the snapshot at a version, cached in the state; a nested proxy's comes from its own blocks                                                                                                                                                                                 |
 
 `proxy()` keeps its checks, except the one for a snapshot, the cache hit in the global map, which initializes a failed proxy again through its state's blocks, and the composition; then it calls `buildingBlocks.createProxy(buildingBlocks, object)`. `subscribe` calls the state's `addListener`, and `snapshot` its `ensureVersion` and `createSnapshot`. These carry over from [the first list](#the-list-of-blocks): one `handler` for the proxies of a call, `proxyChild`'s retry, and each nested proxy's own `createSnapshot`.
 
-The cost: sixteen blocks, about half as many as Jotai's 30; `proxy()`'s closures from the O(1) subscription design become data and functions; each trap looks up its proxy's state once, and each block call passes the blocks. The implementation step measures both.
+The cost: seventeen blocks, about half as many as Jotai's 30; `proxy()`'s closures from the O(1) subscription design become data and functions; each trap looks up its proxy's state once, and each block call passes the blocks. The implementation step measures both.
 
 ### What the blocks cover
 
@@ -503,7 +518,7 @@ Each use of the two functions today, from [What the two functions do](#what-the-
 | `'createSnapshot'`, as Valtio's tests count snapshots                                                                                                                                                                                                                                                                                                                 | the `createSnapshot` block, now also for nested proxies; the tests mock `snapshot()` instead, as [planned](#delivery-plan)                                                                                                                                                                 |
 | `'createHandler'`, to wrap or add traps, as valtio-reactive, valtio-observe and valtio-plugin do                                                                                                                                                                                                                                                                      | the `handler` block: an enhancer wraps Valtio's traps or adds its own. The blocks that its traps call, such as `notifyUpdate` and `addChild`, take each proxy's state as data, so a trap of its own can notify; [the catch](#the-list-of-blocks) is [what goes wrong](#what-goes-wrong) #1 |
 | `proxyStateMap.has(p)`                                                                                                                                                                                                                                                                                                                                                | `isProxyObject(p)`, which v3 has                                                                                                                                                                                                                                                           |
-| `proxyStateMap.get(p)[0]` and `proxyCache.get(obj)`, between a proxy and its object, as valtio-kit, valtio-plugin and valtio-observe do                                                                                                                                                                                                                               | each proxy's state holds its proxy and its object; for other proxies, the global maps in `internals`                                                                                                                                                                                       |
+| `proxyStateMap.get(p)[0]` and `proxyCache.get(obj)`, between a proxy and its object, as valtio-kit, valtio-plugin and valtio-observe do                                                                                                                                                                                                                               | each proxy's state holds its proxy and its object; for other proxies, the global maps in `states`                                                                                                                                                                                          |
 | `refSet.has(x)`                                                                                                                                                                                                                                                                                                                                                       | `unstable_isRef(x)`, which v3 has                                                                                                                                                                                                                                                          |
 | the default `canProxy`, as valtio-observe's copy function uses                                                                                                                                                                                                                                                                                                        | `blocks.canProxy`, inside an enhancer                                                                                                                                                                                                                                                      |
 | `batchAsWrite`, `snapshotBrand`, `getObjectId`, `proxyStateMap`, `refSet` and `snapCache` for Valtio's own utils; for Valtio's tests, `proxyStateMap`'s parent links at index 3 (`parent-links`, `key-subscriptions`, `subscribeKey`) and its `addListener`, replaced to count listeners (`subscriptions`), and `proxyCache` and `versionHolder` (`unstable.test.ts`) | an internal module that they import, which isn't public                                                                                                                                                                                                                                    |
@@ -512,7 +527,7 @@ Each use of the two functions today, from [What the two functions do](#what-the-
 What the blocks don't cover, by design:
 
 - **Reach.** A replacement applies to every proxy. A block applies to the proxies made with the option, as [decided](#decided). valtio-reactive and valtio-observe export their own `proxy`.
-- **Internal state from outside.** Each proxy's state, with its listeners, parent links and version, is data that the blocks get, so an enhancer reads it for the proxies made with it. Other proxies' states are in the global maps, which an enhancer gets in `internals`, so `unstable_getInternalStates` goes. Valtio's own code reads them through the internal module: the tests read listener counts and parent links, and `applyChanges` reads a proxy's version and compares it with its cached snapshot.
+- **Internal state from outside.** Each proxy's state, with its listeners, parent links and version, is data that the blocks get, so an enhancer reads it for the proxies made with it. Other proxies' states are in the global maps, which an enhancer gets in `states`, so `unstable_getInternalStates` goes. Valtio's own code reads them through the internal module: the tests read listener counts and parent links, and `applyChanges` reads a proxy's version and compares it with its cached snapshot.
 
 ### Which functions take the option
 
@@ -522,7 +537,7 @@ Enhancers are given to each proxy, so each function that creates proxies takes t
 // exported as unstable_Enhancer
 type Enhancer = (
   buildingBlocks: BuildingBlocks,
-  internals: Internals,
+  states: States,
 ) => BuildingBlocks // the list of building blocks is open
 type ProxyOption = { unstable_enhancers?: Enhancer[] }
 
