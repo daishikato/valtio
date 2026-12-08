@@ -47,7 +47,7 @@ Simple and predictable. The implementation follows clear contracts, and the docs
 - **`[a, b]` is applied as `a(b(blocks))`**, as the standard is, especially Redux's middlewares: `reduceRight` style.
 - **One `handler` for the proxies of a call.** The maintainer agreed: the shared handler's traps get each proxy's state through their `target` rather than from closures.
 - **The state map as a block.** The maintainer suggested that `internalStates`, the map in which the traps find each proxy's state, be a building block.
-- **Exported types with `unstable_`; names inside the option without it.** Exposing the types with the `unstable_` prefix is good. `internalStates` is only reachable through the option, so it doesn't need the prefix. `internalStates` was later superseded by `ProxyState`, whose fields are reached the same way.
+- **Exported types with `unstable_`; names inside the option without it.** Exposing the types with the `unstable_` prefix is good. `internalStates` is only reachable through the option, so it doesn't need the prefix. `internalStates` was later superseded by `ProxyState`, whose fields are reached the same way. The prefix of types later became `Unstable_`, below.
 - **Blocks independent of closure variables.** Are all the blocks independent of closure variables? It was the challenge in Jotai's building blocks. Otherwise, an enhancer can't have full flexibility.
 - **Fully replaceable.** Building blocks are fully replaceable by enhancers.
 - **Global state isn't a block.** Some global state can't be replaceable, so it shouldn't be a building block. An enhancer might still need access to it.
@@ -80,7 +80,7 @@ Simple and predictable. The implementation follows clear contracts, and the docs
 - The blocks are named [`buildingBlocks`](#the-blocks-name), with the type `Unstable_BuildingBlocks`, as in Jotai. A name for a parameter or a variable minifies anyway.
 - Superseded by the decision that every block is fully replaceable: the map in which the traps find each proxy's state was to be a block, `internalStates`, as the maintainer suggested. Its entries are the five callbacks that `createHandler` takes today, named, and a change to one breaks an enhancer that calls it ([what goes wrong](#what-goes-wrong) #1), as Jotai accepts for its `AtomState`.
 - An enhancer is [attached to proxies](#attaching-an-enhancer) and stays with each one. `snapshot`, `useSnapshot`, `useProxy` and the utils take no enhancer: they find it from the proxy, so neither a builder for hooks in `valtio/react` nor an option on `useSnapshot` is needed. The maintainer first preferred a builder to idea 1 because of these functions, and then withdrew that reason.
-- Every function that Valtio exports for the plugin system, and the option, keeps the `unstable_` prefix, always, as Jotai's building blocks keep `INTERNAL_`. Every type keeps the `Unstable_` prefix, since a type's name starts with a capital: `Unstable_BuildingBlocks`, `Unstable_Enhancer`, `Unstable_GlobalState` and `Unstable_ProxyState`. An enhancer given to `proxy` itself needs such a type, as in `proxy(obj, { unstable_enhancers })`, since `proxy` is stable. Names reached only through `unstable_enhancers`, such as the blocks' keys and the fields of a proxy's state, don't need the prefix.
+- Every function that Valtio exports for the plugin system, and the option, keeps the `unstable_` prefix, always, as Jotai's building blocks keep `INTERNAL_`. Every type keeps the `Unstable_` prefix, since a type's name starts with a capital: `Unstable_BuildingBlocks`, `Unstable_Enhancer`, `Unstable_GlobalState` and `Unstable_ProxyState`. The option given to `proxy` itself needs the prefix, as in `proxy(obj, { unstable_enhancers })`, since `proxy` is stable. Names reached only through `unstable_enhancers`, such as the blocks' keys and the fields of a proxy's state, don't need the prefix.
 - No change to v2.
 - This document is the design of record. Its PR holds only this document, and each step lands as its own PR into `v3`.
 
@@ -270,7 +270,7 @@ Avoided: `hooks`, which are React's; `decorators`, which are JavaScript's; `inte
 
 ### The blocks' name
 
-Decided: `buildingBlocks`, with the type `Unstable_BuildingBlocks`, as the maintainer chose: it minifies anyway. The maintainer asked whether to call them "blocks", and for other ideas; the comparison is kept as the record. No name at run time depends on it: the option is `unstable_enhancers`, and the keys are each block's own name. The name shows in the exported type, in the docs, and in the parameter name of examples, which a user can name freely.
+Decided: `buildingBlocks`, with the type `Unstable_BuildingBlocks`, as the maintainer chose: it minifies anyway. The maintainer asked whether to call them "blocks", and for other ideas; the comparison is kept as the record. No name at run time depends on it: the option is `unstable_enhancers`, and the keys are each block's own name. The name shows in the exported type, in the docs, and in the parameter name of examples, which a user can name freely. The table is the record of the names compared, with the lowercase prefix that types had then.
 
 | Name                                                      | For                                                                                                                           | Against                                                                                                                                                  |
 | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -510,7 +510,7 @@ The cost: seventeen blocks, about half as many as Jotai's 30; `proxy()`'s closur
 
 ### Checking the list
 
-Decided by the designer, as the maintainer left the list to them: names alone don't show that it is right. So the seventeen blocks, `ProxyState` and `GlobalState` were built in a scratch copy of `v3` at 151d71d, which isn't pushed: the defaults are module functions with no closures, `proxy()` composes the option, `subscribe`, `snapshot` and `batch` use the global state, and the utils read it through an internal export, as p2 plans.
+Decided by the designer, as the maintainer left the list to them: names alone don't show that it is right. So the seventeen blocks, `ProxyState` and `GlobalState` were built in a scratch copy of `v3` at 151d71d, which isn't pushed: the defaults are module functions with no closures, `proxy()` composes the option, `subscribe`, `snapshot` and `batch` use the global state, and the utils read it through an internal export, as p1 plans.
 
 - **Today's behaviour.** Valtio's whole suite passes. Every test that doesn't read the internals passes unchanged. The 20 that read them or list the exports were ported: the parent links and the listener counts read a `ProxyState`'s fields, the counts of snapshots wrap `createSnapshot` with an enhancer, the entry points list the new exports, and the cases of `tests/vanilla/unstable.test.ts` for the two removed functions were replaced by the tests below. An enhancer also counts nested snapshots, so one count goes from 2 to 3: the root, the array nested in it, and the array that `useSnapshot` checks. Mocking `snapshot()`, as [planned](#tests), keeps today's counts.
 - **Each use in the ecosystem.** Twelve new tests, each with an enhancer:
@@ -530,7 +530,7 @@ Decided by the designer, as the maintainer left the list to them: names alone do
 
 What it showed that the list didn't:
 
-- **Helpers that aren't blocks.** `addChild` and `ensureVersion` link a child through one helper, and `createSnapshot` gets an object's id through another, which reads and fills `objectIds`. As Jotai's helpers, such as `addPendingPromiseToDependency`, they aren't blocks. Each reads only its arguments and the global state. So a replacement of `addChild` or `ensureVersion` links by changing `parentLinks`, `children` and `weakRef`, and a replacement of `createSnapshot` uses `objectIds`.
+- **Helpers that aren't blocks.** `addChild` and `ensureVersion` link a child through one helper, and `createSnapshot` gets an object's id through another, which reads and fills `objectIds`. As Jotai's helpers, such as `addPendingPromiseToDependency`, they aren't blocks. Each reads only its arguments and the global state. So a replacement of `addChild` or `ensureVersion` links a child itself: it adds a link that holds the parent's `weakRef` to the child's `parentLinks`, keeps the link in `children`, and calls the child's own `ensureVersion`, which links the child's subtree. A replacement of `createSnapshot` uses `objectIds`.
 - **The writes that initialize a proxy go through the blocks**, as they go through a replaced `createHandler` today. Before `createProxy` returns, the blocks that a write calls see them, except `objectIs`, which a write skips while the proxy is initializing. `proxyState.initializing` tells them apart. Two of the new tests first failed on it. It is documented, not handled.
 - **`proxyMap` and `proxySet`** take the option as their second argument and pass it to their `proxy()` call.
 
@@ -968,16 +968,16 @@ For the first draft:
 
 - `tests/vanilla/unstable.test.ts`: the `unstable_replaceInternalFunction` cases become `unstable_addPlugin` cases. They cover a trap that observes, one that changes a value, one that skips a write, a trap that gets no receiver and uses the proxy, the order of two plugins, removal for an existing proxy and for a later one, a factory that reads the initialized proxy, a proxy whose initialization throws and that gets the plugin when a later `proxy()` call initializes it, a nested proxy that an assignment creates, and Valtio's development `get` warning under a plugin's `get`.
 - `tests/perf/leafWrite.test.tsx` and `tests/react/subscriptions.test.tsx` count `snapshot()` calls with `vi.mock(import('valtio/vanilla'), ...)`, which also reaches the calls that `valtio/react` makes ([appendix](#counting-snapshots-without-a-hook)).
-- With p2, the cases that read the internal states import `valtio/vanilla/internals`: `tests/vanilla/unstable.test.ts`, `key-subscriptions.test.ts`, `parent-links.test.ts`, `tests/utils/subscribeKey.test.ts` and `tests/react/subscriptions.test.tsx`. `tests/vanilla/entrypoints.test.ts` lists the exports of each step.
+- With p1, the cases that read the internal states import `valtio/vanilla/internals`: `tests/vanilla/unstable.test.ts`, `key-subscriptions.test.ts`, `parent-links.test.ts`, `tests/utils/subscribeKey.test.ts` and `tests/react/subscriptions.test.tsx`. `tests/vanilla/entrypoints.test.ts` lists the exports of each step.
 
 ## Delivery plan
 
 Each step is its own PR into `v3`, reviewed and merged before the next one starts.
 
-| PR  | Scope                                                                                                                                                   | Needs | Notes                                                                                                       |
-| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- | ----------------------------------------------------------------------------------------------------------- |
-| p1  | `unstable_enhancers` for `proxy`, `proxyMap` and `proxySet`; `unstable_replaceInternalFunction` removed; the tests that count snapshots mock `snapshot` | —     | Not opened. Waits for [question 1](#questions-for-you). Updates the Hacks docs page and the migration guide |
-| p2  | `unstable_getInternalStates` removed; the internals move to `src/vanilla/internals.ts`, and the utils and tests import them                             | —     | Not opened. Waits for [question 1](#questions-for-you)                                                      |
+| PR  | Scope                                                                                                                                                                              | Needs | Notes                                                                                                       |
+| --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- | ----------------------------------------------------------------------------------------------------------- |
+| p1  | `unstable_getInternalStates` removed; the internals move to `src/vanilla/internals.ts`, and the utils and tests import them                                                        | —     | Not opened. Needs no open question, so it comes first                                                       |
+| p2  | `unstable_enhancers` for `proxy`, `proxyMap` and `proxySet`, with the seventeen blocks; `unstable_replaceInternalFunction` removed; the tests that count snapshots mock `snapshot` | p1    | Not opened. Waits for [question 1](#questions-for-you). Updates the Hacks docs page and the migration guide |
 
 ## Out of scope
 
