@@ -370,38 +370,32 @@ describe('deepProxy – additional edge cases', () => {
     expect(snapshot(state)).not.toBe(before)
   })
 
-  it('links a read-only key once when an enhancer makes it writable', () => {
+  it('gives a snapshot taken during the call the snapshot of a read-only child', () => {
     const obj: any = {}
     Object.defineProperty(obj, 'child', {
       value: { count: 0 },
       enumerable: true,
       writable: false,
-      configurable: true,
     })
+    const snaps: object[] = []
 
     const state = deepProxy(obj, {
       unstable_enhancers: [
         (buildingBlocks) => ({
           ...buildingBlocks,
           createProxy: (bb, object) => {
-            for (const key of Reflect.ownKeys(object)) {
-              const desc = Reflect.getOwnPropertyDescriptor(object, key)!
-              if ('value' in desc && !desc.writable && desc.configurable) {
-                Object.defineProperty(object, key, { ...desc, writable: true })
-              }
-            }
-            return buildingBlocks.createProxy(bb, object)
+            const proxyObject = buildingBlocks.createProxy(bb, object)
+            snaps.push(snapshot(proxyObject))
+            return proxyObject
           },
         }),
       ],
     })
-    const callback = vi.fn()
-    subscribe(state, callback)
-    const child = state.child
-    delete state.child
-    expect(callback).toHaveBeenCalledTimes(1)
-    child.count++
-    expect(callback).toHaveBeenCalledTimes(1)
+    expect(snaps[snaps.length - 1]).toBe(snapshot(state))
+    expect(snapshot(state).child).toBe(snapshot(state.child))
+    expect(Object.getOwnPropertyDescriptor(state, 'child')!.writable).toBe(
+      false,
+    )
   })
 
   it('proxies a nested iterable object, which proxy() leaves as it is', () => {
