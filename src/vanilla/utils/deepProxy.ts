@@ -1,5 +1,6 @@
 import { proxy, unstable_isRef } from '../../vanilla.js'
 import type { Unstable_Enhancer as Enhancer } from '../../vanilla.js'
+import { globalState } from '../internals.js'
 import { isProxyMap, proxyMap } from './proxyMap.js'
 import { isProxySet, proxySet } from './proxySet.js'
 
@@ -42,7 +43,8 @@ export function unstable_deepProxy<T>(
   //    copy are set to its proxy, so proxy() doesn't go deep or check them
   //    again. Then the keys back are set through the proxies.
   // 3. The collections are filled, and the read-only keys, which proxy()
-  //    leaves as they are, get their proxies (`afterProxying`).
+  //    leaves as they are, get their proxies, linked to the parent
+  //    (`afterProxying`).
   const copies = new WeakMap<object, object>()
   const targets: object[] = []
   const isTarget = new WeakSet<object>()
@@ -105,12 +107,21 @@ export function unstable_deepProxy<T>(
             value: next,
             configurable: true,
           })
-          afterProxying.push(() =>
-            Object.defineProperty(target, key, {
-              ...desc,
-              value: toProxy(next),
-            }),
-          )
+          afterProxying.push(() => {
+            const child = toProxy(next)
+            Object.defineProperty(target, key, { ...desc, value: child })
+            // No trap runs for it, so it is linked as a write would link it,
+            // through the parent's own blocks, and a later write to the child
+            // reaches the parent's snapshots and subscriptions. A child that
+            // a trap linked there, such as when an enhancer made the key
+            // writable, is unlinked first.
+            const parentState = globalState.targetStates.get(target)
+            if (parentState) {
+              const { buildingBlocks } = parentState
+              buildingBlocks.removeChild(buildingBlocks, parentState, key)
+              buildingBlocks.addChild(buildingBlocks, parentState, key, child)
+            }
+          })
         }
       } else {
         Object.defineProperty(target, key, desc)

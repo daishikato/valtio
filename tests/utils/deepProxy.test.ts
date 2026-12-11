@@ -1,5 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
-import { proxy, ref, snapshot, subscribe, unstable_isRef } from 'valtio'
+import {
+  isProxyObject,
+  proxy,
+  ref,
+  snapshot,
+  subscribe,
+  unstable_isRef,
+} from 'valtio'
 import {
   unstable_deepProxy as deepProxy,
   isProxyMap,
@@ -297,6 +304,104 @@ describe('deepProxy – additional edge cases', () => {
     const before = snapshot(cloned.fixed)
     cloned.fixed.n = 2
     expect(snapshot(cloned.fixed)).not.toBe(before)
+  })
+
+  it('links the proxy under a read-only key to its parent', () => {
+    const obj: any = {}
+    Object.defineProperty(obj, 'child', {
+      value: { count: 0 },
+      enumerable: true,
+      configurable: false,
+      writable: false,
+    })
+
+    const state = deepProxy(obj)
+    const before = snapshot(state)
+    const callback = vi.fn()
+    subscribe(state, callback)
+    state.child.count++
+    expect(snapshot(state)).not.toBe(before)
+    expect(snapshot(state).child.count).toBe(1)
+    expect(callback).toHaveBeenCalledTimes(1)
+  })
+
+  it('links a collection under a read-only key to its parent', () => {
+    const obj: any = {}
+    Object.defineProperty(obj, 'map', {
+      value: new Map(),
+      enumerable: true,
+      writable: false,
+    })
+
+    const state = deepProxy(obj)
+    const before = snapshot(state)
+    state.map.set('a', 1)
+    expect(snapshot(state)).not.toBe(before)
+    expect(snapshot(state).map.get('a')).toBe(1)
+  })
+
+  it('links the proxy under a read-only key through addChild of the parent', () => {
+    const added: [object, string | symbol][] = []
+    const obj: any = { other: { n: 1 } }
+    Object.defineProperty(obj, 'child', {
+      value: { count: 0 },
+      enumerable: true,
+      writable: false,
+    })
+
+    const state = deepProxy(obj, {
+      unstable_enhancers: [
+        (buildingBlocks) => ({
+          ...buildingBlocks,
+          addChild: (bb, proxyState, key, value) => {
+            if (isProxyObject(value)) {
+              added.push([proxyState.proxy, key])
+            }
+            buildingBlocks.addChild(bb, proxyState, key, value)
+          },
+        }),
+      ],
+    })
+    expect(
+      added.filter(([parent]) => parent === state).map(([, key]) => key),
+    ).toEqual(['other', 'child'])
+    const before = snapshot(state)
+    state.child.count++
+    expect(snapshot(state)).not.toBe(before)
+  })
+
+  it('links a read-only key once when an enhancer makes it writable', () => {
+    const obj: any = {}
+    Object.defineProperty(obj, 'child', {
+      value: { count: 0 },
+      enumerable: true,
+      writable: false,
+      configurable: true,
+    })
+
+    const state = deepProxy(obj, {
+      unstable_enhancers: [
+        (buildingBlocks) => ({
+          ...buildingBlocks,
+          createProxy: (bb, object) => {
+            for (const key of Reflect.ownKeys(object)) {
+              const desc = Reflect.getOwnPropertyDescriptor(object, key)!
+              if ('value' in desc && !desc.writable && desc.configurable) {
+                Object.defineProperty(object, key, { ...desc, writable: true })
+              }
+            }
+            return buildingBlocks.createProxy(bb, object)
+          },
+        }),
+      ],
+    })
+    const callback = vi.fn()
+    subscribe(state, callback)
+    const child = state.child
+    delete state.child
+    expect(callback).toHaveBeenCalledTimes(1)
+    child.count++
+    expect(callback).toHaveBeenCalledTimes(1)
   })
 
   it('proxies a nested iterable object, which proxy() leaves as it is', () => {
