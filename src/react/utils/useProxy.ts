@@ -7,6 +7,12 @@ import { useSnapshot } from '../../react.js'
  * new on each render, and the objects under it stay the same until they
  * change. It might not work with React Compiler.
  *
+ * It reads from `useSnapshot` until the layout effect of the component runs,
+ * so a child that renders again on its own later reads the proxy untracked,
+ * and should call `useSnapshot` or `useProxy` itself. A method of a
+ * `proxyMap` or a `proxySet` writes only when called on the collection
+ * itself, not on this object.
+ *
  * @example
  * export const store = proxy(initialState)
  * export const useStore = () => useProxy(store)
@@ -35,9 +41,28 @@ export function useProxy<T extends object>(proxy: T): T {
     isRendering = false
   })
 
+  // The target answers all but get, as the Proxy invariants require.
   return new Proxy(proxy, {
     get(target, key) {
       return isRendering ? tracked[key as keyof T] : target[key as keyof T]
+    },
+    has(target, key) {
+      if (isRendering) {
+        Reflect.has(tracked, key)
+      }
+      return Reflect.has(target, key)
+    },
+    ownKeys(target) {
+      if (isRendering) {
+        Reflect.ownKeys(tracked)
+      }
+      return Reflect.ownKeys(target)
+    },
+    getOwnPropertyDescriptor(target, key) {
+      if (isRendering) {
+        Reflect.getOwnPropertyDescriptor(tracked, key)
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key)
     },
   })
 }

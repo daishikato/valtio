@@ -198,4 +198,37 @@ describe('useProxy', () => {
     expect(state.count).toBe(1)
     expect(writerCalls).toBe(1)
   })
+
+  it('should re-render for the keys and the in operator read during render', async () => {
+    const state = proxy<Record<string, string>>({ a: 'a' })
+
+    const Keys = () => {
+      const store = useProxy(state)
+      return (
+        <div>
+          keys: {Object.keys(store).join(',')}, has b: {String('b' in store)}
+        </div>
+      )
+    }
+
+    render(<Keys />)
+    expect(screen.getByText('keys: a, has b: false')).toBeInTheDocument()
+
+    await act(async () => {
+      state.b = 'b'
+    })
+    expect(screen.getByText('keys: a,b, has b: true')).toBeInTheDocument()
+  })
+
+  it('should read the keys of a sealed object during render', () => {
+    const state = proxy(Object.seal({ a: 1 }))
+
+    const Keys = () => {
+      const store = useProxy(state)
+      return <div>keys: {Object.keys(store).join(',')}</div>
+    }
+
+    render(<Keys />)
+    expect(screen.getByText('keys: a')).toBeInTheDocument()
+  })
 })
