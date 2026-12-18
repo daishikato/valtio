@@ -54,7 +54,7 @@ type ProxySubscriptions = {
 }
 
 type Hook = {
-  counter: number
+  changed?: boolean // a read has changed since the latest snapshot was taken
   notify?: (() => void) | undefined
   rerender: () => void
   listener: () => void
@@ -67,7 +67,6 @@ type Hook = {
   subscriptions: Map<object, ProxySubscriptions>
   dirty: Set<Node> // nodes that have entries that aren't installed
   queued?: boolean
-  stale?: boolean // the counter moved for the reads of the latest render
 }
 
 const isObject = (x: unknown): x is object =>
@@ -122,7 +121,7 @@ const isStale = (node: Node, entry: Entry): boolean => {
 }
 
 const bump = (hook: Hook) => {
-  ++hook.counter
+  hook.changed = true
   ;(hook.notify || hook.rerender)()
 }
 
@@ -375,9 +374,9 @@ const uninstall = (hook: Hook) => {
   hook.committed = undefined
 }
 
-// Moves the counter if a read that no commit installed is stale.
+// Marks the hook as changed if a read that no commit installed is stale.
 const checkPending = (hook: Hook) => {
-  if (hook.stale || (hook.root === hook.committed && !hook.dirty.size)) {
+  if (hook.changed || (hook.root === hook.committed && !hook.dirty.size)) {
     return
   }
   const seen = new Set<Node>()
@@ -407,15 +406,11 @@ const checkPending = (hook: Hook) => {
     }
     return false
   }
-  if ((hook.root && visit(hook.root)) || [...hook.dirty].some(visit)) {
-    ++hook.counter
-    hook.stale = true
-  }
+  hook.changed = visit(hook.root!) || [...hook.dirty].some(visit)
 }
 
 const createHook = (rerender: () => void): Hook => {
   const hook: Hook = {
-    counter: 0,
     rerender,
     listener: () => bump(hook),
     subscribe: (notify) => {
@@ -436,16 +431,29 @@ const createHook = (rerender: () => void): Hook => {
 }
 
 // Each render takes the current snapshot, so that a key read for the first
-// time has its current value, also in a render that the counter didn't cause.
-const startRender = (hook: Hook, proxyObject: object): Node => {
-  const root = getNode(hook, snapshot(proxyObject), proxyObject)
+// time has its current value, also in a render that no change caused.
+const takeSnapshot = (hook: Hook, proxyObject: object): object => {
+  const snap = snapshot(proxyObject)
+  const root = getNode(hook, snap, proxyObject)
+  // Tracking has to write during render, here and where a read is recorded.
+  // React can repeat or discard a render, which these writes allow for.
   hook.root = root
-  hook.stale = false
+  hook.changed = false
   // A reused node that no commit installs now has its reads subscribed anew.
   if (root.installedAt !== hook.installed) {
     markDirty(hook, root)
   }
-  return root
+  return snap
+}
+
+// What React gets outside render in place of a snapshot that has changed. It
+// only compares it, and the render that follows takes the current snapshot.
+const CHANGED = {}
+
+// Outside render, React compares the result with the snapshot of the render.
+const getRenderedSnapshot = (hook: Hook): object => {
+  checkPending(hook)
+  return hook.changed ? CHANGED : hook.root!.snap
 }
 
 const commit = (hook: Hook, root: Node) => {
@@ -509,20 +517,16 @@ export function useSnapshot<T extends object>(proxyObject: T): Snapshot<T> {
   }
   const [, rerender] = useReducer((n: number) => n + 1, 0)
   const [hook] = useState(() => createHook(rerender))
+  // The body writes nothing to the hook, as React asks of a render.
   let inRender = true
-  useSyncExternalStore(
+  const snap = useSyncExternalStore(
     hook.subscribe,
-    () => {
-      // React calls this twice during render, and wants the same result.
-      if (!inRender) {
-        checkPending(hook)
-      }
-      return hook.counter
-    },
-    () => hook.counter,
+    () =>
+      inRender ? takeSnapshot(hook, proxyObject) : getRenderedSnapshot(hook),
+    () => takeSnapshot(hook, proxyObject),
   )
   inRender = false
-  const root = startRender(hook, proxyObject)
+  const root = hook.nodes.get(snap)!
   useLayoutEffect(() => commit(hook, root))
   // Kept while Suspense hides it, so that a write can render it again.
   useEffect(() => {
