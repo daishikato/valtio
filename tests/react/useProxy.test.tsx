@@ -1,4 +1,4 @@
-import { StrictMode } from 'react'
+import { StrictMode, useLayoutEffect } from 'react'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { proxy } from 'valtio'
@@ -199,25 +199,70 @@ describe('useProxy', () => {
     expect(writerCalls).toBe(1)
   })
 
-  it('should re-render for the keys and the in operator read during render', async () => {
+  it('should re-render for the keys read during render', async () => {
     const state = proxy<Record<string, string>>({ a: 'a' })
 
     const Keys = () => {
       const store = useProxy(state)
-      return (
-        <div>
-          keys: {Object.keys(store).join(',')}, has b: {String('b' in store)}
-        </div>
-      )
+      return <div>keys: {Object.keys(store).join(',')}</div>
     }
 
     render(<Keys />)
-    expect(screen.getByText('keys: a, has b: false')).toBeInTheDocument()
+    expect(screen.getByText('keys: a')).toBeInTheDocument()
 
     await act(async () => {
       state.b = 'b'
     })
-    expect(screen.getByText('keys: a,b, has b: true')).toBeInTheDocument()
+    expect(screen.getByText('keys: a,b')).toBeInTheDocument()
+
+    await act(async () => {
+      delete state.a
+    })
+    expect(screen.getByText('keys: b')).toBeInTheDocument()
+  })
+
+  it('should re-render for the in operator read during render', async () => {
+    const state = proxy<Record<string, string>>({ a: 'a' })
+
+    const Has = () => {
+      const store = useProxy(state)
+      return <div>has b: {String('b' in store)}</div>
+    }
+
+    render(<Has />)
+    expect(screen.getByText('has b: false')).toBeInTheDocument()
+
+    await act(async () => {
+      state.b = 'b'
+    })
+    expect(screen.getByText('has b: true')).toBeInTheDocument()
+
+    await act(async () => {
+      delete state.b
+    })
+    expect(screen.getByText('has b: false')).toBeInTheDocument()
+  })
+
+  it('should not re-render for a key that a child adds in its layout effect', () => {
+    const state = proxy<Record<string, string>>({})
+    const renderFn = vi.fn()
+
+    const Child = ({ store }: { store: Record<string, string> }) => {
+      useLayoutEffect(() => {
+        store.b = 'b'
+      }, [])
+      return null
+    }
+
+    const Parent = () => {
+      const store = useProxy(state)
+      renderFn()
+      return <Child store={store} />
+    }
+
+    render(<Parent />)
+    expect(state.b).toBe('b')
+    expect(renderFn).toBeCalledTimes(1)
   })
 
   it('should read the keys of a sealed object during render', () => {

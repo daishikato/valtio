@@ -2,16 +2,13 @@ import { useLayoutEffect } from 'react'
 import { useSnapshot } from '../../react.js'
 
 /**
- * Returns an object that reads from `useSnapshot` during render, and from the
- * proxy elsewhere, such as in callbacks, which can write to it. The object is
- * new on each render, and the objects under it stay the same until they
- * change. It might not work with React Compiler.
+ * Returns an object that reads from `useSnapshot` until the layout effect of
+ * the component runs, and from the proxy after, such as in callbacks, which
+ * can write to it. The object is new on each render, and the objects under it
+ * stay the same until they change. It might not work with React Compiler.
  *
- * It reads from `useSnapshot` until the layout effect of the component runs,
- * so a child that renders again on its own later reads the proxy untracked,
- * and should call `useSnapshot` or `useProxy` itself. A method of a
- * `proxyMap` or a `proxySet` writes only when called on the collection
- * itself, not on this object.
+ * A child that renders again on its own reads the proxy untracked, so call
+ * `useSnapshot` or `useProxy` in the child.
  *
  * @example
  * export const store = proxy(initialState)
@@ -41,11 +38,11 @@ export function useProxy<T extends object>(proxy: T): T {
     isRendering = false
   })
 
-  // The target answers all but get, as the Proxy invariants require.
   return new Proxy(proxy, {
     get(target, key) {
       return isRendering ? tracked[key as keyof T] : target[key as keyof T]
     },
+    // tracked only records the read; the target answers, per Proxy invariants
     has(target, key) {
       if (isRendering) {
         Reflect.has(tracked, key)
@@ -57,12 +54,6 @@ export function useProxy<T extends object>(proxy: T): T {
         Reflect.ownKeys(tracked)
       }
       return Reflect.ownKeys(target)
-    },
-    getOwnPropertyDescriptor(target, key) {
-      if (isRendering) {
-        Reflect.getOwnPropertyDescriptor(tracked, key)
-      }
-      return Reflect.getOwnPropertyDescriptor(target, key)
     },
   })
 }
