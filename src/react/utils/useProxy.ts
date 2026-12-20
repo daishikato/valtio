@@ -1,11 +1,11 @@
-import { useLayoutEffect } from 'react'
+import { useInsertionEffect } from 'react'
 import { useSnapshot } from '../../react.js'
 
 /**
- * Returns an object that reads from `useSnapshot` until the layout effect of
- * the component runs, and from the proxy after, such as in callbacks, which
- * can write to it. The object is new on each render, and the objects under it
- * stay the same until they change. It might not work with React Compiler.
+ * Returns an object that reads from `useSnapshot` during render, and from the
+ * proxy after, such as in effects and callbacks, which can write to it. The
+ * object is new on each render, and the objects under it stay the same until
+ * they change. It might not work with React Compiler.
  *
  * A child that renders again on its own reads the proxy untracked, so call
  * `useSnapshot` or `useProxy` in the child.
@@ -32,9 +32,10 @@ export function useProxy<T extends object>(proxy: T): T {
   // A variable per render, not a ref, so that the object of a committed render
   // reads from the proxy even while a later render runs.
   let isRendering = true
+  // Before the layout effects of the children, so that they read the proxy
   // eslint-disable-next-line react-hooks/immutability
-  useLayoutEffect(() => {
-    // eslint-disable-next-line react-hooks/immutability, react-hooks/exhaustive-deps
+  useInsertionEffect(() => {
+    // eslint-disable-next-line react-hooks/immutability
     isRendering = false
   })
 

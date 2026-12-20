@@ -1,4 +1,4 @@
-import { StrictMode, useLayoutEffect } from 'react'
+import { StrictMode, useLayoutEffect, useRef } from 'react'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { proxy } from 'valtio'
@@ -243,25 +243,39 @@ describe('useProxy', () => {
     expect(screen.getByText('has b: false')).toBeInTheDocument()
   })
 
-  it('should not re-render for a key that a child adds in its layout effect', () => {
-    const state = proxy<Record<string, string>>({})
+  it('should read the proxy in the layout effects of the children', () => {
+    const state = proxy<{ count: number; b?: string }>({ count: 0 })
     const renderFn = vi.fn()
+    const reads: unknown[] = []
 
-    const Child = ({ store }: { store: Record<string, string> }) => {
+    const Child = ({ store }: { store: typeof state }) => {
+      const ran = useRef(false)
       useLayoutEffect(() => {
+        if (ran.current) {
+          return
+        }
+        ran.current = true
+        store.count++
         store.b = 'b'
-      }, [])
+        reads.push('b' in store, Object.keys(store).includes('b'), store.b)
+      }, [store])
       return null
     }
 
     const Parent = () => {
       const store = useProxy(state)
       renderFn()
-      return <Child store={store} />
+      return (
+        <>
+          <Child store={store} />
+          <Child store={store} />
+        </>
+      )
     }
 
     render(<Parent />)
-    expect(state.b).toBe('b')
+    expect(state.count).toBe(2)
+    expect(reads).toEqual([true, true, 'b', true, true, 'b'])
     expect(renderFn).toBeCalledTimes(1)
   })
 
