@@ -243,6 +243,23 @@ describe('useProxy', () => {
     expect(screen.getByText('has b: false')).toBeInTheDocument()
   })
 
+  it('should re-render for an own key checked during render', async () => {
+    const state = proxy<Record<string, string>>({ a: 'a' })
+
+    const Own = () => {
+      const store = useProxy(state)
+      return <div>own b: {String(Object.hasOwn(store, 'b'))}</div>
+    }
+
+    render(<Own />)
+    expect(screen.getByText('own b: false')).toBeInTheDocument()
+
+    await act(async () => {
+      state.b = 'b'
+    })
+    expect(screen.getByText('own b: true')).toBeInTheDocument()
+  })
+
   it('should read the proxy in the layout effects of the children', () => {
     const state = proxy<{ count: number; b?: string }>({ count: 0 })
     const renderFn = vi.fn()

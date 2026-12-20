@@ -8,7 +8,9 @@ import { useSnapshot } from '../../react.js'
  * they change. It might not work with React Compiler.
  *
  * A child that renders again on its own reads the proxy untracked, so call
- * `useSnapshot` or `useProxy` in the child.
+ * `useSnapshot` or `useProxy` in the child. The object switches to the proxy in
+ * an insertion effect, so the insertion effects of the children read the
+ * snapshot.
  *
  * @example
  * export const store = proxy(initialState)
@@ -43,7 +45,7 @@ export function useProxy<T extends object>(proxy: T): T {
     get(target, key) {
       return isRendering ? tracked[key as keyof T] : target[key as keyof T]
     },
-    // tracked only records the read; the target answers, per Proxy invariants
+    // tracked records the read; the target answers, as a sealed one requires
     has(target, key) {
       if (isRendering) {
         Reflect.has(tracked, key)
@@ -55,6 +57,12 @@ export function useProxy<T extends object>(proxy: T): T {
         Reflect.ownKeys(tracked)
       }
       return Reflect.ownKeys(target)
+    },
+    getOwnPropertyDescriptor(target, key) {
+      if (isRendering) {
+        Reflect.getOwnPropertyDescriptor(tracked, key)
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key)
     },
   })
 }
